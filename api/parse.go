@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // This file reads order lists without the LLM. Anything it isn't sure about
@@ -20,6 +21,7 @@ var (
 	qtyRe     = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×]\s*(.*)$`)
 	namesRe   = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)[\s.,;:]*$`)
 	nameQty   = regexp.MustCompile(`^(.*?)\s+(\d{1,3})$`)
+	nameSepRe = regexp.MustCompile(`\s*(?:,|&|\band\b|،)\s*`)
 )
 
 // rawList is a message shaped like "<Restaurant> order [cutoff 9:20]:" + item lines.
@@ -61,7 +63,7 @@ func parseList(text string) (rawList, bool) {
 	}
 	itemish := 0
 	for _, l := range lines[1:] {
-		if strings.ContainsAny(l[:1], "-•*·–—") || qtyRe.MatchString(l) {
+		if r, _ := utf8.DecodeRuneInString(l); strings.ContainsRune("-•*·–—", r) || qtyRe.MatchString(l) {
 			itemish++
 		}
 	}
@@ -140,7 +142,7 @@ func learnPhrase(raw string, l ItemLine, phrases map[string]string) {
 // parseNames reads "Hakam, Ouf,heba" or "amged 3, islam 1".
 func parseNames(s string) ([]NameQty, bool) {
 	var out []NameQty
-	for _, p := range regexp.MustCompile(`\s*(?:,|&|\band\b|،)\s*`).Split(s, -1) {
+	for _, p := range nameSepRe.Split(s, -1) {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue

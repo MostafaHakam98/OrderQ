@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -79,8 +80,9 @@ func splitAmounts(own []*big.Rat, total, delivery int64) ([]int64, error) {
 // Names with their own quantity pay for that many; the remaining cost is split
 // equally between names without a quantity. If every name has a quantity, the
 // cost is split in proportion to those quantities.
-func lineShares(l *Line, unit int64) []*big.Rat {
-	cost := big.NewRat(int64(l.Qty)*unit, 1)
+func lineShares(l *Line, unit *big.Rat) []*big.Rat {
+	units := func(n int) *big.Rat { return new(big.Rat).Mul(unit, big.NewRat(int64(n), 1)) }
+	cost := units(l.Qty)
 	out := make([]*big.Rat, len(l.Names))
 	given, without := 0, 0
 	for _, n := range l.Names {
@@ -96,19 +98,61 @@ func lineShares(l *Line, unit int64) []*big.Rat {
 		}
 		return out
 	}
-	rest := new(big.Rat).Sub(cost, big.NewRat(int64(given)*unit, 1))
+	rest := new(big.Rat).Sub(cost, units(given))
 	if rest.Sign() < 0 {
 		rest.SetInt64(0)
 	}
 	each := new(big.Rat).Quo(rest, big.NewRat(int64(without), 1))
 	for i, n := range l.Names {
 		if n.Qty > 0 {
-			out[i] = big.NewRat(int64(n.Qty)*unit, 1)
+			out[i] = units(n.Qty)
 		} else {
 			out[i] = new(big.Rat).Set(each)
 		}
 	}
 	return out
+}
+
+// PriceMap holds exact unit prices in piasters. A receipt line of 3 for 100 EGP
+// is 10000/3 piasters each, so prices are rationals, not rounded integers.
+// Whole prices are stored as JSON numbers (as older orders have them), others
+// as "num/den" strings.
+type PriceMap map[string]*big.Rat
+
+func (m PriceMap) MarshalJSON() ([]byte, error) {
+	raw := make(map[string]json.RawMessage, len(m))
+	for k, v := range m {
+		if v.IsInt() {
+			raw[k] = json.RawMessage(v.Num().String())
+		} else {
+			b, _ := json.Marshal(v.String())
+			raw[k] = b
+		}
+	}
+	return json.Marshal(raw)
+}
+
+func (m *PriceMap) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := make(PriceMap, len(raw))
+	for k, v := range raw {
+		s := string(v)
+		if len(s) > 0 && s[0] == '"' {
+			if err := json.Unmarshal(v, &s); err != nil {
+				return err
+			}
+		}
+		r, ok := new(big.Rat).SetString(s)
+		if !ok {
+			return fmt.Errorf("bad price %s for %q", v, k)
+		}
+		out[k] = r
+	}
+	*m = out
+	return nil
 }
 
 // piasters converts an EGP amount to piasters.

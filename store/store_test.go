@@ -43,6 +43,17 @@ func TestStore(t *testing.T) {
 		t.Fatalf("learn: %v %v %v", rs, items, aliases)
 	}
 
+	// Invisible format characters from copy-pastes must not create new keys.
+	if err := s.Learn("La\u2060mada", []string{"Fries"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Items("lamada\u200b"); len(got) != 3 {
+		t.Fatalf("format chars split the key: %v", got)
+	}
+	if rs, _ := s.Restaurants(); len(rs) != 1 {
+		t.Fatalf("format chars made a new restaurant: %v", rs)
+	}
+
 	if err := s.LinkName("c1", "Marven", "42"); err != nil {
 		t.Fatal(err)
 	}

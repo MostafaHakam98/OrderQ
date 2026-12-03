@@ -5,7 +5,7 @@
 A group-chat bot that collects a food order, posts one combined list for the person
 ordering, and splits the receipt between everyone. It has no commands: it understands
 plain messages (English, Arabic, Franco-Arabic) through Google Gemini. It answers with
-reactions wherever it can. Runs on Telegram now; WhatsApp is planned.
+reactions wherever it can. Runs on Telegram or WhatsApp.
 
 Design and decisions: [PLAN.md](PLAN.md).
 

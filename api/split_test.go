@@ -87,19 +87,19 @@ func TestSplitAmountsErrors(t *testing.T) {
 func TestLineShares(t *testing.T) {
 	// 4 x 85 between two names without counts: 170 each.
 	l := &Line{Qty: 4, Names: []NameQty{{Name: "amged"}, {Name: "islam"}}}
-	got := lineShares(l, 8500)
+	got := lineShares(l, big.NewRat(8500, 1))
 	if got[0].Cmp(big.NewRat(17000, 1)) != 0 || got[1].Cmp(big.NewRat(17000, 1)) != 0 {
 		t.Fatalf("got %v", got)
 	}
 	// Explicit counts: amged 3, islam 1.
 	l = &Line{Qty: 4, Names: []NameQty{{Name: "amged", Qty: 3}, {Name: "islam", Qty: 1}}}
-	got = lineShares(l, 8500)
+	got = lineShares(l, big.NewRat(8500, 1))
 	if got[0].Cmp(big.NewRat(25500, 1)) != 0 || got[1].Cmp(big.NewRat(8500, 1)) != 0 {
 		t.Fatalf("got %v", got)
 	}
 	// Mixed: 5 items, amged 3, islam and omar share the rest.
 	l = &Line{Qty: 5, Names: []NameQty{{Name: "amged", Qty: 3}, {Name: "islam"}, {Name: "omar"}}}
-	got = lineShares(l, 1000)
+	got = lineShares(l, big.NewRat(1000, 1))
 	if got[0].Cmp(big.NewRat(3000, 1)) != 0 || got[1].Cmp(big.NewRat(1000, 1)) != 0 || got[2].Cmp(big.NewRat(1000, 1)) != 0 {
 		t.Fatalf("got %v", got)
 	}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -39,7 +40,17 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-func key(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+// key matches api's norm: lower case, no invisible format characters
+// (U+2060, U+200B-U+200F, U+FEFF, ...), single spaces.
+func key(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // SaveOrder inserts (id == 0) or updates an order and returns its id.
 func (s *Store) SaveOrder(id int64, chatID string, created time.Time, data []byte) (int64, error) {

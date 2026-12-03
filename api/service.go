@@ -467,10 +467,10 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 			}
 		}
 		if o.Prices == nil {
-			o.Prices = map[string]int64{}
+			o.Prices = PriceMap{}
 		}
 		for _, p := range in.Prices {
-			o.Prices[lines[p.Line-1].key] = piasters(p.UnitPrice)
+			o.Prices[lines[p.Line-1].key] = big.NewRat(piasters(p.UnitPrice), 1)
 		}
 		if in.Total > 0 {
 			o.Total, o.Delivery = piasters(in.Total), piasters(in.Delivery)
@@ -650,7 +650,7 @@ func (b *Service) computeShares(o *Order) ([]*Share, error) {
 		}
 		if len(l.Names) == 0 {
 			p := get("a:"+l.OwnerID, l.OwnerName, l.OwnerID)
-			p.own.Add(p.own, big.NewRat(int64(l.Qty)*unit, 1))
+			p.own.Add(p.own, new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1)))
 			continue
 		}
 		for i, part := range lineShares(l, unit) {

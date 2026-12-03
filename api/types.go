@@ -47,23 +47,23 @@ type Share struct {
 
 // Order is a group order. It is stored as JSON.
 type Order struct {
-	ID            int64            `json:"-"`
-	ChatID        string           `json:"chat_id"`
-	Restaurant    string           `json:"restaurant"`
-	InitiatorID   string           `json:"initiator_id"`
-	InitiatorName string           `json:"initiator_name"`
-	StartMsgID    string           `json:"start_msg_id"`
-	Status        string           `json:"status"`
-	ClosesAt      time.Time        `json:"closes_at,omitzero"`
-	CreatedAt     time.Time        `json:"created_at"`
-	Lines         []*Line          `json:"lines"`
-	Edits         []string         `json:"edits,omitempty"`
-	Prices        map[string]int64 `json:"prices,omitempty"` // norm(item) -> unit price in piasters
-	Total         int64            `json:"total,omitempty"`
-	Delivery      int64            `json:"delivery,omitempty"`
-	SummaryMsgID  string           `json:"summary_msg_id,omitempty"`
-	SplitMsgID    string           `json:"split_msg_id,omitempty"`
-	Shares        []*Share         `json:"shares,omitempty"`
+	ID            int64     `json:"-"`
+	ChatID        string    `json:"chat_id"`
+	Restaurant    string    `json:"restaurant"`
+	InitiatorID   string    `json:"initiator_id"`
+	InitiatorName string    `json:"initiator_name"`
+	StartMsgID    string    `json:"start_msg_id"`
+	Status        string    `json:"status"`
+	ClosesAt      time.Time `json:"closes_at,omitzero"`
+	CreatedAt     time.Time `json:"created_at"`
+	Lines         []*Line   `json:"lines"`
+	Edits         []string  `json:"edits,omitempty"`
+	Prices        PriceMap  `json:"prices,omitempty"` // norm(item) -> exact unit price in piasters
+	Total         int64     `json:"total,omitempty"`
+	Delivery      int64     `json:"delivery,omitempty"`
+	SummaryMsgID  string    `json:"summary_msg_id,omitempty"`
+	SplitMsgID    string    `json:"split_msg_id,omitempty"`
+	Shares        []*Share  `json:"shares,omitempty"`
 	// Phrases maps phraseKey(item phrase as written) -> item, for this order,
 	// so reposted lines are read without the LLM.
 	Phrases map[string]string `json:"phrases,omitempty"`

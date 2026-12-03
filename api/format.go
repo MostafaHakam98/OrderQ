@@ -31,7 +31,7 @@ func summaryText(o *Order, resolve resolver) string {
 			fmt.Fprintf(&sb, "- %s\n", e)
 		}
 	}
-	fmt.Fprintf(&sb, "\n%s: after ordering, send the prices (\"1 is 85, 2 is 15\") and the total (\"total 612, delivery 25\").",
+	fmt.Fprintf(&sb, "\nAfter ordering, anyone in the order can send a photo of the receipt, or %s can type the prices (\"1 is 85, 2 is 15\") and the total (\"total 612, delivery 25\").",
 		o.InitiatorName)
 	return sb.String()
 }

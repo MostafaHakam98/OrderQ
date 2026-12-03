@@ -117,7 +117,7 @@ func (b *Service) inOrder(o *Order, id string) bool {
 // candidates are used first; substitutions only for what is left. It returns
 // unit prices per order line, substitution notes, and the aliases that are
 // safe to learn (lines matched entirely to one same receipt item).
-func matchReceipt(lines []*combinedLine, r Receipt) (map[string]int64, []string, map[string]string, error) {
+func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[string]string, error) {
 	if len(r.Items) == 0 || r.Total <= 0 {
 		return nil, nil, nil, fmt.Errorf("I couldn't read the items and the total")
 	}
@@ -161,7 +161,7 @@ func matchReceipt(lines []*combinedLine, r Receipt) (map[string]int64, []string,
 		return nil, nil, nil, fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
 
-	prices := map[string]int64{}
+	prices := PriceMap{}
 	var notes []string
 	aliases := map[string]string{}
 	for i, c := range lines {
@@ -178,8 +178,7 @@ func matchReceipt(lines []*combinedLine, r Receipt) (map[string]int64, []string,
 			names[it.Official()] = true
 			same = same && f.exact(i, j)
 		}
-		unit, _ := new(big.Rat).Quo(cost, big.NewRat(int64(c.Qty), 1)).Float64()
-		prices[c.key] = int64(unit + 0.5)
+		prices[c.key] = cost.Quo(cost, big.NewRat(int64(c.Qty), 1))
 		var list []string
 		for n := range names {
 			list = append(list, n)
