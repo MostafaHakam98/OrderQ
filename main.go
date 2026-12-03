@@ -1,0 +1,82 @@
+// Command orderbot runs the group order bot on Telegram.
+//
+// Environment:
+//
+//	TELEGRAM_TOKEN  bot token from @BotFather (required)
+//	GEMINI_API_KEY  Google AI Studio key (required)
+//	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
+//	DB_PATH         SQLite file (default /data/orderbot.db)
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	_ "time/tzdata" // Africa/Cairo without OS time zone files
+
+	"orderbot/bot"
+	"orderbot/llm"
+	"orderbot/store"
+	"orderbot/telegram"
+)
+
+func main() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	token, key := os.Getenv("TELEGRAM_TOKEN"), os.Getenv("GEMINI_API_KEY")
+	if token == "" || key == "" {
+		log.Error("TELEGRAM_TOKEN and GEMINI_API_KEY must be set (see .env.example)")
+		os.Exit(2)
+	}
+	dbPath := os.Getenv("DB_PATH")
+	if dbPath == "" {
+		dbPath = "/data/orderbot.db"
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	tg := telegram.New(token, log)
+	me, err := tg.Me(ctx)
+	if err != nil {
+		return err
+	}
+	gem := llm.New(key, os.Getenv("GEMINI_MODEL"))
+
+	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log})
+	if err != nil {
+		return err
+	}
+	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "db", dbPath)
+
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				b.Tick(ctx)
+			}
+		}
+	}()
+	tg.Run(ctx, b)
+	log.Info("stopped")
+	return nil
+}

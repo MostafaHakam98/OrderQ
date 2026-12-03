@@ -1,0 +1,11 @@
+services:
+  orderbot:
+    build: .
+    image: orderbot
+    env_file: .env
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:
