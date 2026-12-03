@@ -1,0 +1,227 @@
+package bot
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Order statuses.
+const (
+	StatusOpen      = "open"      // collecting items
+	StatusClosed    = "closed"    // waiting for prices and total
+	StatusSplit     = "split"     // split posted, collecting payments
+	StatusCancelled = "cancelled" // cancelled by the initiator
+)
+
+// NameQty is a name written in an order line, optionally with its own quantity
+// ("amged 3"). Qty 0 means "not given".
+type NameQty struct {
+	Name string `json:"name"`
+	Qty  int    `json:"qty,omitempty"`
+}
+
+// Line is one item line of an order.
+type Line struct {
+	Item  string    `json:"item"`
+	Qty   int       `json:"qty"`
+	Names []NameQty `json:"names,omitempty"` // written names; empty means the line belongs to OwnerID
+	// OwnerID/OwnerName are set for lines without written names.
+	OwnerID   string `json:"owner_id,omitempty"`
+	OwnerName string `json:"owner_name,omitempty"`
+	AddedBy   string `json:"added_by"`
+	// Original is the item text when the line was first added (used to learn aliases).
+	Original string `json:"original,omitempty"`
+}
+
+// Share is what one person owes for an order.
+type Share struct {
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	AccountID string `json:"account_id,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Amount    int64  `json:"amount"` // piasters
+	Paid      bool   `json:"paid"`
+}
+
+// Order is a group order. It is stored as JSON.
+type Order struct {
+	ID            int64            `json:"-"`
+	ChatID        string           `json:"chat_id"`
+	Restaurant    string           `json:"restaurant"`
+	InitiatorID   string           `json:"initiator_id"`
+	InitiatorName string           `json:"initiator_name"`
+	StartMsgID    string           `json:"start_msg_id"`
+	Status        string           `json:"status"`
+	ClosesAt      time.Time        `json:"closes_at,omitzero"`
+	CreatedAt     time.Time        `json:"created_at"`
+	Lines         []*Line          `json:"lines"`
+	Edits         []string         `json:"edits,omitempty"`
+	Prices        map[string]int64 `json:"prices,omitempty"` // norm(item) -> unit price in piasters
+	Total         int64            `json:"total,omitempty"`
+	Delivery      int64            `json:"delivery,omitempty"`
+	SummaryMsgID  string           `json:"summary_msg_id,omitempty"`
+	SplitMsgID    string           `json:"split_msg_id,omitempty"`
+	Shares        []*Share         `json:"shares,omitempty"`
+}
+
+// Member is a group member as seen by the bot.
+type Member struct {
+	ID       string
+	Name     string // display name
+	Username string // without '@'
+}
+
+// Message is an incoming chat message.
+type Message struct {
+	ChatID       string
+	MsgID        string
+	From         Member
+	Text         string
+	ReplyToMsgID string
+	ReplyToBot   bool
+	MentionsBot  bool
+	Private      bool
+}
+
+// Reaction is a reaction added to or removed from a message.
+type Reaction struct {
+	ChatID string
+	MsgID  string
+	From   Member
+	Emoji  string
+	Added  bool
+}
+
+// Messenger sends things to a chat platform.
+type Messenger interface {
+	SendText(ctx context.Context, chatID, text string) (msgID string, err error)
+	EditText(ctx context.Context, chatID, msgID, text string) error
+	React(ctx context.Context, chatID, msgID, emoji string) error
+}
+
+// Store keeps orders and the few permanent things the bot learns.
+type Store interface {
+	SaveOrder(id int64, chatID string, created time.Time, data []byte) (int64, error)
+	DeleteOrder(id int64) error
+	LoadOrders() (map[int64][]byte, error)
+	Restaurants() ([]string, error)
+	Items(restaurant string) ([]string, error)
+	Aliases(restaurant string) (map[string]string, error)
+	Learn(restaurant string, items []string, aliases map[string]string) error
+	LinkName(chatID, name, accountID string) error
+	NameLinks(chatID string) (map[string]string, error)
+}
+
+// Interpreter turns a message into structured data (the LLM).
+type Interpreter interface {
+	Interpret(ctx context.Context, c Context) (Interpretation, error)
+}
+
+// Context is what the LLM sees. It never contains account names of senders.
+type Context struct {
+	BotUsername      string         `json:"bot_username"`
+	Message          string         `json:"message"`
+	ReplyToOrder     string         `json:"reply_to_order,omitempty"`
+	KnownRestaurants []string       `json:"known_restaurants,omitempty"`
+	Orders           []OrderContext `json:"orders,omitempty"`
+}
+
+// OrderContext describes one active order to the LLM.
+type OrderContext struct {
+	Ref        string            `json:"ref"`
+	Status     string            `json:"status"`
+	Lines      []CombinedLine    `json:"lines"`
+	KnownItems []string          `json:"known_items,omitempty"`
+	Aliases    map[string]string `json:"aliases,omitempty"`
+}
+
+// CombinedLine is an item with all its quantities added up, numbered from 1.
+type CombinedLine struct {
+	N     int      `json:"n"`
+	Item  string   `json:"item"`
+	Qty   int      `json:"qty"`
+	Names []string `json:"names,omitempty"`
+}
+
+// Interpretation is the LLM's answer.
+type Interpretation struct {
+	Intent         string     `json:"intent"`
+	Confident      bool       `json:"confident"`
+	OrderRef       string     `json:"order_ref"`
+	Restaurant     string     `json:"restaurant"`
+	CloseInMinutes int        `json:"close_in_minutes"`
+	Lines          []ItemLine `json:"lines"`
+	Ops            []Op       `json:"ops"`
+	Prices         []Price    `json:"prices"`
+	Total          float64    `json:"total"`
+	Delivery       float64    `json:"delivery"`
+	RenameLine     int        `json:"rename_line"`
+	RenameTo       string     `json:"rename_to"`
+	MergeFrom      int        `json:"merge_from"`
+	MergeInto      int        `json:"merge_into"`
+	Identity       string     `json:"identity"`
+}
+
+// Intents.
+const (
+	IntentNone         = "none"
+	IntentOpenOrder    = "open_order"
+	IntentOrderList    = "order_list"
+	IntentOrderChanges = "order_changes"
+	IntentClose        = "close"
+	IntentCancel       = "cancel"
+	IntentSetPrices    = "set_prices"
+	IntentSetTotal     = "set_total"
+	IntentRename       = "rename"
+	IntentMerge        = "merge"
+	IntentIdentity     = "identity"
+)
+
+// Intents lists every intent, for the LLM schema.
+var Intents = []string{IntentNone, IntentOpenOrder, IntentOrderList, IntentOrderChanges, IntentClose,
+	IntentCancel, IntentSetPrices, IntentSetTotal, IntentRename, IntentMerge, IntentIdentity}
+
+// ItemLine is a line of a full order list.
+type ItemLine struct {
+	Item  string    `json:"item"`
+	Qty   int       `json:"qty"`
+	Names []NameQty `json:"names"`
+}
+
+// Op is one change from a free-text message.
+type Op struct {
+	Op    string    `json:"op"` // add, remove, set_qty
+	Item  string    `json:"item"`
+	Qty   int       `json:"qty"`
+	Names []NameQty `json:"names"`
+}
+
+// Price is a unit price for a combined line number.
+type Price struct {
+	Line      int     `json:"line"`
+	UnitPrice float64 `json:"unit_price"`
+}
+
+// norm makes text comparable: lower case, no invisible characters, single spaces.
+func norm(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) { // format chars: U+2060, U+200B-U+200F, U+FEFF, ...
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// clean removes invisible characters and extra spaces but keeps case.
+func clean(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
