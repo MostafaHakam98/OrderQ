@@ -18,7 +18,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | LLM | Google Gemini free tier, model configurable (choice still open). Sender account names are never sent, only message text |
 | Parsing | **Always the LLM**, since list formats vary slightly every time. The LLM only *extracts*; plain code does merging, ownership and the split |
 | Commands | **None.** No prefix; the bot works out intent from plain language |
-| What reaches Gemini | Messages that mention or reply to the bot. While a group has an open order, every message in that group. Once an order is closed, nothing more from it reaches Gemini (payment is a reaction) |
+| What reaches Gemini | Messages that mention or reply to the bot. While a group has an order that is open **or closed and waiting for prices/total** (the initiator types those in plain words), every message in that group. Once the split is posted, nothing more from it reaches Gemini (payment is a reaction) |
 | Start of an order | A message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
 | Auto-close | Only if a time is given when opening; otherwise closed manually |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
@@ -198,12 +198,10 @@ SQLite, single file, pure-Go driver (`modernc.org/sqlite`, no cgo).
 - `name_links(chat_id, name_norm, account_id, confirmed, PRIMARY KEY(chat_id, name_norm))`
 
 **Temporary**
-- `orders(id, chat_id, restaurant_id, initiator_id, start_msg_id, status, closes_at, total, delivery, split_msg_id, created_at)`
-- `lines(id, order_id, item_text, qty, shares_json, added_by, unit_price)`
-- `payments(order_id, person, paid_at)`
+- `orders(id, chat_id, created_at, data)`: the whole order (lines, prices, shares,
+  payments) as one JSON value. Simpler than separate tables, and deleted as one row.
 
-Hourly job: delete orders where `created_at` is older than 7 days **and** everyone has
-paid (or the order was cancelled). Items and aliases are learned only when a total is
+A job (every 15 s, in memory) deletes orders older than 7 days unless someone still owes. Items and aliases are learned only when a total is
 set, so only items from orders that actually happened are stored.
 
 ---
