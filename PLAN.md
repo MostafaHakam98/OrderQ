@@ -209,24 +209,35 @@ set, so only items from orders that actually happened are stored.
 
 ## 9. Code layout
 
+One binary, one container. Dependencies point one way: bot → api → model.
+
 ```
-main.go          config (env vars), wiring
-bot/             platform-agnostic core: orders, merge, split, intents, reminders
-llm/             Gemini client over plain net/http (JSON schema output) + eval script
-store/           SQLite, embedded schema.sql, retention job
-telegram/        adapter over plain net/http (long polling)
+main.go          config (env vars), wires one bot + the api + the model
+api/             order logic: lists, merging, receipts, split, payments, jobs.
+                 Defines the interfaces it needs and knows no platform or model.
+bot/             chat platforms, chosen by PLATFORM=telegram|whatsapp
+  telegram/      Bot API over plain net/http (long polling)
+  whatsapp/      whatsmeow linked device (pairing code; session in SQLite)
+model/gemini/    Gemini over plain net/http (JSON schema output, retries)
+store/           SQLite, embedded schema.sql
+cmd/eval/        runs the model on saved samples
 ```
-The core talks to platforms only through:
+The api talks to the outside only through:
 ```go
-type Messenger interface {
-    SendText(chatID, text string) (msgID string, err error)
-    EditText(chatID, msgID, text string) error
-    React(chatID, msgID, emoji string) error
+type Chat interface {   // implemented by bot/telegram, bot/whatsapp
+    SendText(ctx, chatID, text string) (msgID string, err error)
+    EditText(ctx, chatID, msgID, text string) error
+    React(ctx, chatID, msgID, emoji string) error
+}                       // optional: Typing, FetchImage
+type Model interface {  // implemented by model/gemini
+    Interpret(ctx, Context) (Interpretation, error)
+    ReadReceipt(ctx, ReceiptContext, image []byte, mime string) (Receipt, error)
 }
 ```
-Adapters deliver two kinds of events to the core: messages, and reactions added to or
-removed from a message (for payments).
-Dependencies: only the SQLite driver.
+Platforms deliver messages and reactions by calling `api.Handler` (`HandleMessage`,
+`HandleReaction`). An HTTP API between bot and api was considered and rejected: in one
+process it would add a server and serialization for no benefit; the interface is where one
+would go if the bot ever moved to its own service.
 
 ---
 
@@ -239,7 +250,7 @@ Dependencies: only the SQLite driver.
 5. **Telegram adapter**: long polling, sending/receiving reactions, edit, mentions. Bot is group admin, privacy mode off.
 6. **Payments**: paid-emoji reactions, split edits, daily random-time reminder.
 7. **Learning**: items, aliases, name links.
-8. **WhatsApp adapter** (whatsmeow).
+8. **WhatsApp adapter** (whatsmeow). Done; select with `PLATFORM=whatsapp`.
 
 ---
 

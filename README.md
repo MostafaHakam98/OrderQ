@@ -9,21 +9,50 @@ reactions wherever it can. Runs on Telegram now; WhatsApp is planned.
 
 Design and decisions: [PLAN.md](PLAN.md).
 
+## How it's organized
+
+One binary in one container:
+
+```
+bot/ (Telegram or WhatsApp)  →  api/ (order logic)  →  model/gemini (LLM)
+                                    ↓
+                                 store/ (SQLite)
+```
+
+`api` only knows two small interfaces, a chat (`api.Chat`) and a model (`api.Model`), so the
+platform is a config choice (`PLATFORM=telegram|whatsapp`) and the model can be swapped
+without touching the order logic.
+
 ## Run it
 
-You need Docker, a Telegram bot token and a Gemini API key.
+You need Docker and a Gemini API key from <https://aistudio.google.com/apikey>. Copy the
+config: `cp .env.example .env`, put the key in `GEMINI_API_KEY`, then set up one platform.
 
-1. **Create the bot**: in Telegram, open [@BotFather](https://t.me/BotFather):
-   - `/newbot` → pick a name and username → copy the token.
+### Telegram (default)
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather):
+   - `/newbot` → pick a name and username → put the token in `TELEGRAM_TOKEN`.
    - `/setprivacy` → choose the bot → **Disable** (so it can read group messages).
-2. **Get a Gemini key** at <https://aistudio.google.com/apikey>.
-3. **Configure**: `cp .env.example .env`, then put both values in `.env`.
-4. **Start**: `docker compose up -d --build`, and follow the logs with `docker compose logs -f`.
-   You should see `started bot=@yourbot`.
-5. **Group**: create a test group, add the bot, and make it an **admin** (Telegram only
-   sends reactions to admin bots, and paying is a 👍 reaction). Allow reactions in the group.
+2. `docker compose up -d --build`, then `docker compose logs -f` until you see `started`.
+3. Add the bot to the group and make it an **admin** (Telegram only sends reactions to admin
+   bots, and paying is a 👍 reaction). Allow reactions in the group.
 
-Data lives in the `data` Docker volume (one SQLite file).
+### WhatsApp
+
+The bot runs as a linked device of a normal WhatsApp account, like WhatsApp Web. This is
+unofficial, so **use a spare number**, not your personal one.
+
+1. In `.env`: `PLATFORM=whatsapp` and `WHATSAPP_PHONE=` the bot's number, digits only
+   (e.g. `201001234567`).
+2. `docker compose up -d --build`, then `docker compose logs -f`. The log shows
+   `LINK WHATSAPP ... code=ABCD-EFGH`.
+3. On the bot's phone: WhatsApp → **Linked devices** → **Link a device** → **Link with phone
+   number instead**, and enter the code (within about 2 minutes; restart for a new code).
+4. The log says `whatsapp linked`, then `started`. The session is saved in the `data` volume,
+   so later restarts don't need the code.
+5. Add the bot's number to the group. No admin rights needed.
+
+Data lives in the `data` Docker volume (SQLite files).
 
 ## Use it
 
@@ -66,5 +95,6 @@ All Go tooling runs in Docker:
 docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 ```
 
-Layout: `bot/` core (orders, merging, split, payments, jobs) · `llm/` Gemini ·
-`store/` SQLite · `telegram/` Telegram adapter · `cmd/eval` LLM check · `main.go`.
+Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
+`bot/telegram`, `bot/whatsapp` chat platforms · `model/gemini` the LLM · `store/` SQLite ·
+`cmd/eval` LLM check · `main.go` wiring.
