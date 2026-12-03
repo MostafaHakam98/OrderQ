@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS aliases (
     PRIMARY KEY (restaurant, phrase)
 );
 
+-- How long orders from a restaurant usually stay open (moving average), to close stale ones.
+CREATE TABLE IF NOT EXISTS restaurant_stats (
+    restaurant   TEXT PRIMARY KEY,
+    open_minutes REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS name_links (
     chat_id    TEXT NOT NULL,
     name       TEXT NOT NULL,

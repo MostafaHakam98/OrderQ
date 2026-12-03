@@ -64,6 +64,11 @@ type Order struct {
 	SummaryMsgID  string           `json:"summary_msg_id,omitempty"`
 	SplitMsgID    string           `json:"split_msg_id,omitempty"`
 	Shares        []*Share         `json:"shares,omitempty"`
+	// Phrases maps phraseKey(item phrase as written) -> item, for this order,
+	// so reposted lines are read without the LLM.
+	Phrases map[string]string `json:"phrases,omitempty"`
+	// Notes lists receipt substitutions, shown on the split.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // Member is a group member as seen by the bot.
@@ -83,6 +88,7 @@ type Message struct {
 	ReplyToBot   bool
 	MentionsBot  bool
 	Private      bool
+	ImageID      string // a photo attached to the message (fetched only if needed)
 }
 
 // Reaction is a reaction added to or removed from a message.
@@ -117,11 +123,68 @@ type Store interface {
 	Learn(restaurant string, items []string, aliases map[string]string) error
 	LinkName(chatID, name, accountID string) error
 	NameLinks(chatID string) (map[string]string, error)
+	RecordOpenTime(restaurant string, minutes float64) error
+	TypicalOpenMinutes(restaurant string) (float64, bool)
+}
+
+// ImageFetcher is optional for a Messenger: it downloads a photo by id.
+type ImageFetcher interface {
+	FetchImage(ctx context.Context, imageID string) (data []byte, mime string, err error)
 }
 
 // Interpreter turns a message into structured data (the LLM).
 type Interpreter interface {
 	Interpret(ctx context.Context, c Context) (Interpretation, error)
+	ReadReceipt(ctx context.Context, c ReceiptContext, image []byte, mime string) (Receipt, error)
+}
+
+// ReceiptContext is what the LLM sees next to a receipt photo.
+type ReceiptContext struct {
+	Restaurant string         `json:"restaurant"`
+	OrderLines []CombinedLine `json:"order_lines"`
+	KnownItems []string       `json:"known_items,omitempty"`
+}
+
+// Receipt is the LLM's reading of a receipt photo and its match to the order.
+type Receipt struct {
+	IsReceipt bool          `json:"is_receipt"`
+	Items     []ReceiptItem `json:"items"`
+	Subtotal  float64       `json:"subtotal"`
+	Fees      []Fee         `json:"fees"`
+	Total     float64       `json:"total"`
+	Matches   []Match       `json:"matches"`
+}
+
+// ReceiptItem is one line of a receipt.
+type ReceiptItem struct {
+	Name      string  `json:"name"`
+	Options   string  `json:"options"`
+	Qty       int     `json:"qty"`
+	LinePrice float64 `json:"line_price"`
+}
+
+// Official is the item's full receipt name, e.g. "Cappuccino (Medio, Full Cream Milk, Regular)".
+func (r ReceiptItem) Official() string {
+	if o := clean(r.Options); o != "" {
+		return clean(r.Name) + " (" + o + ")"
+	}
+	return clean(r.Name)
+}
+
+// Fee is a non-item receipt line. Kind is delivery, tip, service, tax, discount or other.
+type Fee struct {
+	Label  string  `json:"label"`
+	Kind   string  `json:"kind"`
+	Amount float64 `json:"amount"`
+}
+
+// Match says that qty units of an order line (1-based) are receipt item
+// ReceiptItem (1-based). SameItem is false for substitutions.
+type Match struct {
+	OrderLine   int  `json:"order_line"`
+	ReceiptItem int  `json:"receipt_item"`
+	Qty         int  `json:"qty"`
+	SameItem    bool `json:"same_item"`
 }
 
 // Context is what the LLM sees. It never contains account names of senders.
@@ -157,6 +220,7 @@ type Interpretation struct {
 	OrderRef       string     `json:"order_ref"`
 	Restaurant     string     `json:"restaurant"`
 	CloseInMinutes int        `json:"close_in_minutes"`
+	Cutoff         string     `json:"cutoff"` // "9:20"
 	Lines          []ItemLine `json:"lines"`
 	Ops            []Op       `json:"ops"`
 	Prices         []Price    `json:"prices"`

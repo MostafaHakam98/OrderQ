@@ -16,10 +16,10 @@ func TestDevFlow(t *testing.T) {
 	}
 
 	as("as islam: @orderbot order from Lamada", &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada"})
-	as("as islam: Lamada order: ...", list(lamada1()))
+	as("as islam: list 1", list(lamada1()))
 	l2 := list(lamada2())
-	as("as david: Lamada order: ...", l2)
-	as("as omar: Lamada order: ...", list(lamada3()))
+	as("as david: list 2", l2)
+	as("as omar: list 3", list(lamada3()))
 	as("as yasmina: add 1 pepsi for me", &Interpretation{Intent: IntentOrderChanges, Confident: true,
 		Ops: []Op{{Op: "add", Item: "pepsi", Qty: 1}}})
 

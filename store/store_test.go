@@ -43,6 +43,15 @@ func TestStore(t *testing.T) {
 		t.Fatalf("learn: %v %v %v", rs, items, aliases)
 	}
 
+	if _, ok := s.TypicalOpenMinutes("Costa"); ok {
+		t.Fatal("typical time before any order")
+	}
+	s.RecordOpenTime("Costa", 20)
+	s.RecordOpenTime("costa", 30)
+	if m, ok := s.TypicalOpenMinutes("COSTA"); !ok || m != 23 {
+		t.Fatalf("typical: %v %v", m, ok)
+	}
+
 	if err := s.LinkName("c1", "Marven", "42"); err != nil {
 		t.Fatal(err)
 	}

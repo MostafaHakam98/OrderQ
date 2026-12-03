@@ -117,7 +117,7 @@ as islam: total 1150 delivery 25
 Expected:
 
 ```
-Lamada split: total 1150.00 EGP (delivery 25.00)
+Lamada split: total 1150.00 EGP (delivery/tip 25.00, split equally)
 React 👍 on this message after you pay.
 
 • amged: 187.18

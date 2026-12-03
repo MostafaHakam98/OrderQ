@@ -38,18 +38,36 @@ func (f *fakeMessenger) EditText(_ context.Context, _, id, text string) error {
 	return nil
 }
 
+func (f *fakeMessenger) FetchImage(_ context.Context, id string) ([]byte, string, error) {
+	return []byte(id), "image/jpeg", nil
+}
+
 func (f *fakeMessenger) React(_ context.Context, _, id, emoji string) error {
 	f.reactions[id] = emoji
 	return nil
 }
 
 type fakeLLM struct {
-	next  []Interpretation
-	calls []Context
+	next     []Interpretation
+	calls    []Context
+	fn       func(Context) Interpretation // used when next is empty
+	receipt  Receipt
+	receipts int
+}
+
+func (f *fakeLLM) ReadReceipt(_ context.Context, _ ReceiptContext, img []byte, _ string) (Receipt, error) {
+	f.receipts++
+	if string(img) != "jpeg" {
+		return Receipt{}, nil
+	}
+	return f.receipt, nil
 }
 
 func (f *fakeLLM) Interpret(_ context.Context, c Context) (Interpretation, error) {
 	f.calls = append(f.calls, c)
+	if len(f.next) == 0 && f.fn != nil {
+		return f.fn(c), nil
+	}
 	if len(f.next) == 0 {
 		return Interpretation{Intent: IntentNone, Confident: true}, nil
 	}
@@ -96,7 +114,7 @@ var (
 // say sends a message whose interpretation is in; it returns the message id.
 func (h *harness) say(from Member, in *Interpretation, opts ...func(*Message)) string {
 	h.n++
-	m := Message{ChatID: "g", MsgID: fmt.Sprintf("u%d", h.n), From: from, Text: "text"}
+	m := Message{ChatID: "g", MsgID: fmt.Sprintf("u%d", h.n), From: from, Text: "add 1 item"}
 	for _, o := range opts {
 		o(&m)
 	}

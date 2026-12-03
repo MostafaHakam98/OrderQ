@@ -40,7 +40,7 @@ func splitText(o *Order) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s split: total %s EGP", o.Restaurant, egp(o.Total))
 	if o.Delivery > 0 {
-		fmt.Fprintf(&sb, " (delivery %s)", egp(o.Delivery))
+		fmt.Fprintf(&sb, " (delivery/tip %s, split equally)", egp(o.Delivery))
 	}
 	sb.WriteString("\nReact 👍 on this message after you pay.\n\n")
 	for _, s := range o.Shares {
@@ -53,6 +53,12 @@ func splitText(o *Order) string {
 			sb.WriteString(" (paid)")
 		}
 		sb.WriteString("\n")
+	}
+	if len(o.Notes) > 0 {
+		sb.WriteString("\nNot as ordered:\n")
+		for _, n := range o.Notes {
+			fmt.Fprintf(&sb, "- %s\n", n)
+		}
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }

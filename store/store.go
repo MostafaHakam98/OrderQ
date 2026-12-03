@@ -119,6 +119,21 @@ func (s *Store) Learn(restaurant string, items []string, aliases map[string]stri
 	return tx.Commit()
 }
 
+// RecordOpenTime adds how long an order stayed open to the restaurant's
+// moving average (70% old, 30% new).
+func (s *Store) RecordOpenTime(restaurant string, minutes float64) error {
+	_, err := s.db.Exec(`INSERT INTO restaurant_stats(restaurant, open_minutes) VALUES(?, ?)
+		ON CONFLICT DO UPDATE SET open_minutes = 0.7 * open_minutes + 0.3 * excluded.open_minutes`, key(restaurant), minutes)
+	return err
+}
+
+// TypicalOpenMinutes returns the restaurant's usual open time, if known.
+func (s *Store) TypicalOpenMinutes(restaurant string) (float64, bool) {
+	var m float64
+	err := s.db.QueryRow(`SELECT open_minutes FROM restaurant_stats WHERE restaurant = ?`, key(restaurant)).Scan(&m)
+	return m, err == nil
+}
+
 // LinkName stores that a written name in a chat belongs to an account.
 func (s *Store) LinkName(chatID, name, accountID string) error {
 	_, err := s.db.Exec(`INSERT INTO name_links(chat_id, name, account_id) VALUES(?, ?, ?)

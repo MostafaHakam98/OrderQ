@@ -103,6 +103,34 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 		groups[l.key()] = append(groups[l.key()], l)
 	}
 
+	// A line whose names changed ("(Hakam, Ouf)" -> "(Hakam, Ouf, heba)") is the
+	// same line edited, not a new one: same item, overlapping names, and the
+	// old version is missing from the repost.
+	for _, k := range order {
+		w := wants[k]
+		if len(groups[k]) > 0 || len(w.names) == 0 {
+			continue
+		}
+		for ok, g := range groups {
+			if _, still := wants[ok]; still || len(g) != 1 {
+				continue
+			}
+			l := g[0]
+			if norm(l.Item) != norm(w.item) || !namesOverlap(l.Names, w.names) {
+				continue
+			}
+			from := l.Qty
+			l.Names, l.Qty = w.names, w.qty
+			if from != w.qty {
+				o.noteEdit(l, from, w.qty, by, resolve)
+			}
+			delete(groups, ok)
+			groups[k] = g
+			wants[k].qty = l.Qty
+			break
+		}
+	}
+
 	for _, k := range order {
 		w := wants[k]
 		group := groups[k]
@@ -230,6 +258,17 @@ func newLine(item string, qty int, names []NameQty, by Member) *Line {
 		l.OwnerID, l.OwnerName = by.ID, by.Name
 	}
 	return l
+}
+
+func namesOverlap(a, b []NameQty) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if norm(x.Name) == norm(y.Name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func cleanNames(in []NameQty) []NameQty {

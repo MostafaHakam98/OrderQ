@@ -134,23 +134,205 @@ func (b *Bot) HandleMessage(ctx context.Context, m Message) {
 		}
 		return
 	}
-	active := b.active(m.ChatID)
-	if text == "" || (!m.MentionsBot && !m.ReplyToBot && len(active) == 0) {
+	if m.ImageID != "" {
+		b.handleImage(ctx, m)
 		return
 	}
+	if rl, ok := parseList(m.Text); ok {
+		b.handleList(ctx, m, rl)
+		return
+	}
+	active := b.active(m.ChatID)
+	if text == "" {
+		return
+	}
+	if !m.MentionsBot && !m.ReplyToBot {
+		if len(active) == 0 || !looksLikeOrder(text, b.activeItems(active)) {
+			return // chatter: not worth an LLM call
+		}
+	}
 
+	in, err := b.interpret(ctx, m, b.context(m, active))
+	if err != nil {
+		b.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
+		return
+	}
+	b.apply(ctx, m, in, active)
+}
+
+func (b *Bot) interpret(ctx context.Context, m Message, c Context) (Interpretation, error) {
 	stopTyping := b.typing(ctx, m.ChatID)
 	started := time.Now()
-	in, err := b.llm.Interpret(ctx, b.context(m, active))
+	in, err := b.llm.Interpret(ctx, c)
 	took := time.Since(started).Round(100 * time.Millisecond)
 	stopTyping()
 	if err != nil {
 		b.log.Error("llm", "took", took, "err", err)
-		b.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
-		return
+		return in, err
 	}
 	b.log.Info("interpreted", "chat", m.ChatID, "msg", m.MsgID, "intent", in.Intent, "confident", in.Confident, "took", took)
-	b.apply(ctx, m, in, active)
+	return in, nil
+}
+
+// handleList handles a "<Restaurant> order [cutoff]:" list. It opens the order
+// if needed and reads known lines itself; only unknown lines go to the LLM.
+func (b *Bot) handleList(ctx context.Context, m Message, rl rawList) {
+	name := b.canonicalRestaurant(rl.Restaurant)
+	active := b.active(m.ChatID)
+	o := b.byReply(m, active)
+	if o == nil {
+		var same []*Order
+		for _, x := range active {
+			if norm(x.Restaurant) == norm(name) {
+				same = append(same, x)
+			}
+		}
+		switch len(same) {
+		case 0:
+		case 1:
+			o = same[0]
+		default:
+			b.fail(ctx, m, "There are several "+name+" orders open. Send the list as a reply to the right order's first message.")
+			return
+		}
+	}
+	if o != nil && o.Status != StatusOpen {
+		b.fail(ctx, m, fmt.Sprintf("The %s order is already closed.", o.Restaurant))
+		return
+	}
+
+	known := b.lookup(name, o)
+	lines := make([]ItemLine, len(rl.Lines))
+	var unknown []int
+	for i, raw := range rl.Lines {
+		if l, ok := parseLine(raw, known); ok {
+			lines[i] = l
+		} else {
+			unknown = append(unknown, i)
+		}
+	}
+	phrases := map[string]string{}
+	if len(unknown) > 0 {
+		var sb strings.Builder
+		sb.WriteString(name + " order:\n")
+		for _, i := range unknown {
+			sb.WriteString(rl.Lines[i] + "\n")
+		}
+		c := b.context(Message{Text: sb.String()}, active)
+		if o == nil {
+			c.Orders = append(c.Orders, OrderContext{Ref: name, Status: StatusOpen, Lines: []CombinedLine{}})
+			c.Orders[len(c.Orders)-1].KnownItems, _ = b.st.Items(name)
+			c.Orders[len(c.Orders)-1].Aliases, _ = b.st.Aliases(name)
+		}
+		in, err := b.interpret(ctx, m, c)
+		if err != nil {
+			b.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
+			return
+		}
+		if len(in.Lines) == 0 || (!in.Confident && len(in.Lines) != len(unknown)) {
+			b.fail(ctx, m, "I couldn't read some lines of that list.")
+			return
+		}
+		if len(in.Lines) == len(unknown) {
+			for j, i := range unknown {
+				lines[i] = in.Lines[j]
+				learnPhrase(rl.Lines[i], in.Lines[j], phrases)
+			}
+		} else { // the LLM merged or split lines: use its reading, but don't learn from it
+			var merged []ItemLine
+			for i, l := range lines {
+				if l.Item != "" || !contains(unknown, i) {
+					merged = append(merged, l)
+				}
+			}
+			lines = append(merged, in.Lines...)
+		}
+	}
+
+	if o == nil {
+		o = b.newOrder(m, name)
+	}
+	if rl.HasCutoff {
+		o.ClosesAt = cutoffTime(b.now(), b.loc, rl.Hour, rl.Min)
+	}
+	if o.Phrases == nil {
+		o.Phrases = map[string]string{}
+	}
+	for k, v := range phrases {
+		o.Phrases[k] = v
+	}
+	reaction := ReactOK
+	if o.mergeList(lines, m.From, b.resolver(o.ChatID)) {
+		reaction = ReactLook
+		b.reason(m, "I kept lines from other people that your list left out. They can remove their own lines.")
+	}
+	b.save(o)
+	b.react(ctx, m.ChatID, m.MsgID, reaction)
+}
+
+// lookup returns known phrases for a restaurant (phraseKey -> item): learned
+// official names and aliases, then this order's own phrases (which win, so an
+// order keeps using the same spelling).
+func (b *Bot) lookup(restaurant string, o *Order) map[string]string {
+	m := map[string]string{}
+	items, _ := b.st.Items(restaurant)
+	for _, it := range items {
+		m[phraseKey(it)] = it
+	}
+	aliases, _ := b.st.Aliases(restaurant)
+	for k, v := range aliases {
+		m[phraseKey(k)] = v
+	}
+	if o != nil {
+		for k, v := range o.Phrases {
+			m[k] = v
+		}
+		for _, l := range o.Lines {
+			m[phraseKey(l.Item)] = l.Item
+		}
+	}
+	return m
+}
+
+func (b *Bot) activeItems(active []*Order) []string {
+	var out []string
+	for _, o := range active {
+		for _, l := range o.Lines {
+			out = append(out, l.Item)
+		}
+		items, _ := b.st.Items(o.Restaurant)
+		out = append(out, items...)
+		aliases, _ := b.st.Aliases(o.Restaurant)
+		for k := range aliases {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (b *Bot) canonicalRestaurant(name string) string {
+	name = clean(name)
+	known, _ := b.st.Restaurants()
+	for _, k := range known {
+		if norm(k) == norm(name) {
+			return k
+		}
+	}
+	for _, o := range b.orders {
+		if norm(o.Restaurant) == norm(name) {
+			return o.Restaurant
+		}
+	}
+	return name
+}
+
+func contains(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bot) apply(ctx context.Context, m Message, in Interpretation, active []*Order) {
@@ -294,7 +476,8 @@ func (b *Bot) apply(ctx context.Context, m Message, in Interpretation, active []
 			b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 			return
 		}
-		if err := b.postSplit(ctx, o); err != nil {
+		o.Notes = nil
+		if err := b.postSplit(ctx, o, true); err != nil {
 			b.fail(ctx, m, "I couldn't split it: "+err.Error()+".")
 			return
 		}
@@ -311,23 +494,43 @@ func (b *Bot) open(ctx context.Context, m Message, in Interpretation) {
 		b.fail(ctx, m, "Which restaurant?")
 		return
 	}
-	known, _ := b.st.Restaurants()
-	for _, k := range known {
-		if norm(k) == norm(name) {
-			name = k
-		}
-	}
-	o := &Order{ChatID: m.ChatID, Restaurant: name, InitiatorID: m.From.ID, InitiatorName: m.From.Name,
-		StartMsgID: m.MsgID, Status: StatusOpen, CreatedAt: b.now()}
+	o := b.newOrder(m, b.canonicalRestaurant(name))
 	if in.CloseInMinutes > 0 {
 		o.ClosesAt = o.CreatedAt.Add(time.Duration(in.CloseInMinutes) * time.Minute)
+	} else if c := cutoffRe.FindStringSubmatch("by " + in.Cutoff); c != nil {
+		var h, mi int
+		fmt.Sscan(c[1], &h)
+		fmt.Sscan(c[2], &mi)
+		o.ClosesAt = cutoffTime(b.now(), b.loc, h, mi)
 	}
-	b.orders = append(b.orders, o)
 	b.save(o)
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
+// newOrder opens an order; the sender of m is the initiator.
+func (b *Bot) newOrder(m Message, restaurant string) *Order {
+	o := &Order{ChatID: m.ChatID, Restaurant: restaurant, InitiatorID: m.From.ID, InitiatorName: m.From.Name,
+		StartMsgID: m.MsgID, Status: StatusOpen, CreatedAt: b.now()}
+	b.orders = append(b.orders, o)
+	return o
+}
+
+// recordOpenTime teaches how long this restaurant's orders usually stay open.
+func (b *Bot) recordOpenTime(o *Order) {
+	if mins := b.now().Sub(o.CreatedAt).Minutes(); mins > 0 {
+		if err := b.st.RecordOpenTime(o.Restaurant, mins); err != nil {
+			b.log.Error("record open time", "err", err)
+		}
+	}
+}
+
 func (b *Bot) close(ctx context.Context, o *Order) {
+	b.recordOpenTime(o)
+	b.closeQuietly(ctx, o)
+}
+
+// closeQuietly closes without learning the open time (used for stale orders).
+func (b *Bot) closeQuietly(ctx context.Context, o *Order) {
 	o.Status = StatusClosed
 	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o, b.resolver(o.ChatID)))
 	if err != nil {
@@ -389,8 +592,10 @@ func missingPrices(o *Order) []int {
 	return out
 }
 
-// postSplit computes the shares, posts (or edits) the split message and learns items.
-func (b *Bot) postSplit(ctx context.Context, o *Order) error {
+// postSplit computes the shares and posts (or edits) the split message. With
+// learnNames, the first split also stores the order's item names (used for
+// typed prices; receipts teach official names instead).
+func (b *Bot) postSplit(ctx context.Context, o *Order, learnNames bool) error {
 	shares, err := b.computeShares(o)
 	if err != nil {
 		return err
@@ -411,7 +616,9 @@ func (b *Bot) postSplit(ctx context.Context, o *Order) error {
 			return fmt.Errorf("sending failed")
 		}
 		o.SplitMsgID = id
-		b.learn(o)
+		if learnNames {
+			b.learn(o)
+		}
 	} else if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
 		b.log.Error("edit split", "err", err)
 	}
@@ -555,6 +762,15 @@ func (b *Bot) shareFor(o *Order, m Member) *Share {
 	return match
 }
 
+// staleAfter is how long an order without a cutoff may stay open: twice the
+// restaurant's usual open time (at least 30 minutes), or 3 hours if unknown.
+func (b *Bot) staleAfter(restaurant string) time.Duration {
+	if mins, ok := b.st.TypicalOpenMinutes(restaurant); ok {
+		return max(time.Duration(2*mins*float64(time.Minute)), 30*time.Minute)
+	}
+	return 3 * time.Hour
+}
+
 // Tick runs the timed jobs: auto-close, the daily reminder, and retention.
 // Call it every few seconds.
 func (b *Bot) Tick(ctx context.Context) {
@@ -563,12 +779,24 @@ func (b *Bot) Tick(ctx context.Context) {
 	now := b.now()
 
 	for _, o := range b.orders {
-		if o.Status == StatusOpen && !o.ClosesAt.IsZero() && !now.Before(o.ClosesAt) {
-			if len(o.Lines) == 0 {
-				o.Status = StatusCancelled
-				b.save(o)
-				continue
-			}
+		if o.Status != StatusOpen {
+			continue
+		}
+		due, stale := !o.ClosesAt.IsZero() && !now.Before(o.ClosesAt), false
+		if o.ClosesAt.IsZero() {
+			stale = now.Sub(o.CreatedAt) >= b.staleAfter(o.Restaurant)
+		}
+		if !due && !stale {
+			continue
+		}
+		if len(o.Lines) == 0 {
+			o.Status = StatusCancelled
+			b.save(o)
+			continue
+		}
+		if stale {
+			b.closeQuietly(ctx, o)
+		} else {
 			b.close(ctx, o)
 		}
 	}
