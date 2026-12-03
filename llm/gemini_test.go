@@ -1,0 +1,60 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"orderbot/bot"
+)
+
+func TestInterpret(t *testing.T) {
+	var got request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1beta/models/m1:generateContent" || r.Header.Get("x-goog-api-key") != "k" {
+			t.Errorf("bad request %s %q", r.URL.Path, r.Header.Get("x-goog-api-key"))
+		}
+		body, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Error(err)
+		}
+		w.Write([]byte(`{"candidates":[{"content":{"parts":[
+			{"text":"thinking...","thought":true},
+			{"text":"{\"intent\":\"order_list\",\"confident\":true,\"order_ref\":\"Lamada\",\"lines\":[{\"item\":\"crispy zinger tortella\",\"qty\":4,\"names\":[{\"name\":\"amged\",\"qty\":0},{\"name\":\"islam\",\"qty\":0}]}]}"}
+		]},"finishReason":"STOP"}]}`))
+	}))
+	defer srv.Close()
+
+	g := New("k", "m1")
+	g.BaseURL = srv.URL
+	in, err := g.Interpret(context.Background(), bot.Context{Message: "Lamada order:\n- 4x crispy zinger tortella(amged, islam)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Intent != bot.IntentOrderList || !in.Confident || len(in.Lines) != 1 || in.Lines[0].Qty != 4 || len(in.Lines[0].Names) != 2 {
+		t.Fatalf("got %+v", in)
+	}
+	if got.GenerationConfig.ResponseMimeType != "application/json" || got.GenerationConfig.ResponseSchema == nil {
+		t.Fatal("JSON output not requested")
+	}
+	if !strings.Contains(got.Contents[0].Parts[0].Text, "crispy zinger tortella") {
+		t.Fatal("message not sent")
+	}
+}
+
+func TestInterpretAPIError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(429)
+		w.Write([]byte(`{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}`))
+	}))
+	defer srv.Close()
+	g := New("k", "")
+	g.BaseURL = srv.URL
+	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
+		t.Fatalf("err = %v", err)
+	}
+}
