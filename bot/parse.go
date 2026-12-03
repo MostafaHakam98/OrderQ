@@ -1,7 +1,9 @@
 package bot
 
 import (
+	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -12,11 +14,12 @@ import (
 // is left for the LLM.
 
 var (
-	headerRe = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)
-	cutoffRe = regexp.MustCompile(`(?i)(?:cut+\s*-?\s*off|by|till|until)\s*:?\s*(\d{1,2})[:.](\d{2})`)
-	qtyRe    = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×]\s*(.*)$`)
-	namesRe  = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)[\s.,;:]*$`)
-	nameQty  = regexp.MustCompile(`^(.*?)\s+(\d{1,3})$`)
+	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                                                    // "Costa Order Cuttoff 9:20:"
+	headerRe2 = regexp.MustCompile(`(?i)^order\s+(?:from\s+)?(.+?)\s*(\b(?:cut+\s*-?\s*off|by|till|until)\b.*)?$`) // "Order Baraka:"
+	cutoffRe  = regexp.MustCompile(`(?i)(?:cut+\s*-?\s*off|by|till|until)\s*:?\s*(\d{1,2})[:.](\d{2})`)
+	qtyRe     = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×]\s*(.*)$`)
+	namesRe   = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)[\s.,;:]*$`)
+	nameQty   = regexp.MustCompile(`^(.*?)\s+(\d{1,3})$`)
 )
 
 // rawList is a message shaped like "<Restaurant> order [cutoff 9:20]:" + item lines.
@@ -41,6 +44,9 @@ func parseList(text string) (rawList, bool) {
 		return rl, false
 	}
 	m := headerRe.FindStringSubmatch(lines[0])
+	if m == nil {
+		m = headerRe2.FindStringSubmatch(lines[0])
+	}
 	if m == nil {
 		return rl, false
 	}
@@ -98,12 +104,14 @@ func splitLine(raw string) (qty int, rest string) {
 }
 
 // parseLine reads one list line using known phrases (phraseKey -> item).
-// It only succeeds when the item phrase is already known.
+// It only succeeds when the item phrase is already known and the names are
+// plain one-word names; "(Hakam spicy, Yasser)" carries per-person options,
+// which the LLM splits into separate lines.
 func parseLine(raw string, known map[string]string) (ItemLine, bool) {
 	qty, rest := splitLine(raw)
 	if m := namesRe.FindStringSubmatch(rest); m != nil {
 		if item, ok := known[phraseKey(m[1])]; ok {
-			if names, ok := parseNames(m[2]); ok {
+			if names, ok := parseNames(m[2]); ok && plainNames(names) {
 				return ItemLine{Item: item, Qty: qty, Names: names}, true
 			}
 		}
@@ -148,6 +156,24 @@ func parseNames(s string) ([]NameQty, bool) {
 		out = append(out, n)
 	}
 	return out, len(out) > 0
+}
+
+// optionWords are words that describe an item, not a person.
+var optionWords = map[string]bool{
+	"spicy": true, "hot": true, "har": true, "7ar": true, "mild": true, "regular": true, "3adi": true, "normal": true,
+	"no": true, "without": true, "extra": true, "with": true, "large": true, "medium": true, "small": true,
+	"white": true, "dark": true, "meat": true, "milk": true, "sauce": true, "sugar": true, "ice": true, "iced": true,
+}
+
+// plainNames is true when every name is one word that isn't an option word.
+func plainNames(names []NameQty) bool {
+	for _, n := range names {
+		f := strings.Fields(phraseKey(n.Name))
+		if len(f) != 1 || optionWords[f[0]] {
+			return false
+		}
+	}
+	return true
 }
 
 // phraseKey makes item phrases comparable: lower case, punctuation as spaces.
@@ -198,4 +224,83 @@ func looksLikeOrder(text string, items []string) bool {
 		}
 	}
 	return false
+}
+
+// expandVariants splits a line whose names carry options into one line per
+// option, counting each name entry as one unit:
+//
+//	5× 3 strips (Hakam spicy, Yasser, Aloush spicy, Aloush spicy, Yasser spicy)
+//	-> 1× 3 strips (Yasser)
+//	-> 4× 3 strips spicy (Hakam, Aloush 2, Yasser)
+//
+// It only splits when every option word is a known option word and the number
+// of name entries equals the quantity; otherwise the line is returned as is.
+func expandVariants(raw string) []string {
+	qty, rest := splitLine(raw)
+	m := namesRe.FindStringSubmatch(rest)
+	if m == nil {
+		return []string{raw}
+	}
+	entries, ok := parseNames(m[2])
+	if !ok || len(entries) != qty {
+		return []string{raw}
+	}
+	type group struct {
+		option string
+		order  []string
+		count  map[string]int
+	}
+	var groups []*group
+	byOption := map[string]*group{}
+	split := false
+	for _, e := range entries {
+		if e.Qty > 0 {
+			return []string{raw} // "amged 3" style counts: not one unit per entry
+		}
+		words := strings.Fields(e.Name)
+		name, option := e.Name, ""
+		if len(words) > 1 {
+			opts := words[1:]
+			for _, w := range opts {
+				if !optionWords[phraseKey(w)] {
+					return []string{raw}
+				}
+			}
+			name, option = words[0], strings.Join(opts, " ")
+			split = true
+		}
+		g, ok := byOption[strings.ToLower(option)]
+		if !ok {
+			g = &group{option: option, count: map[string]int{}}
+			byOption[strings.ToLower(option)] = g
+			groups = append(groups, g)
+		}
+		if g.count[name] == 0 {
+			g.order = append(g.order, name)
+		}
+		g.count[name]++
+	}
+	if !split {
+		return []string{raw}
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].option == "" && groups[j].option != "" })
+	item := strings.TrimRight(strings.TrimSpace(m[1]), " .,")
+	var out []string
+	for _, g := range groups {
+		n := 0
+		names := make([]string, len(g.order))
+		for i, name := range g.order {
+			n += g.count[name]
+			names[i] = name
+			if g.count[name] > 1 {
+				names[i] = fmt.Sprintf("%s %d", name, g.count[name])
+			}
+		}
+		it := item
+		if g.option != "" {
+			it += " " + g.option
+		}
+		out = append(out, fmt.Sprintf("%dx %s (%s)", n, it, strings.Join(names, ", ")))
+	}
+	return out
 }

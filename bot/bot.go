@@ -184,6 +184,11 @@ func (b *Bot) interpret(ctx context.Context, m Message, c Context) (Interpretati
 // handleList handles a "<Restaurant> order [cutoff]:" list. It opens the order
 // if needed and reads known lines itself; only unknown lines go to the LLM.
 func (b *Bot) handleList(ctx context.Context, m Message, rl rawList) {
+	var expanded []string
+	for _, l := range rl.Lines {
+		expanded = append(expanded, expandVariants(l)...)
+	}
+	rl.Lines = expanded
 	name := b.canonicalRestaurant(rl.Restaurant)
 	active := b.active(m.ChatID)
 	o := b.byReply(m, active)

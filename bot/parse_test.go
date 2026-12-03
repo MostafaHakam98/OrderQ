@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,6 +15,12 @@ func TestParseList(t *testing.T) {
 	}
 	if rl, ok := parseList("Lamada order:\n- 4x crispy zinger tortella(amged, islam)\n- ⁠double lambirger (david)"); !ok || rl.Restaurant != "Lamada" || rl.HasCutoff {
 		t.Fatalf("lamada: %+v %v", rl, ok)
+	}
+	if rl, ok := parseList("Order Baraka:\n5× 3 strips (Hakam spicy, Yasser)\n2× ranch sauce (Hakam, Aloush)"); !ok || rl.Restaurant != "Baraka" || len(rl.Lines) != 2 {
+		t.Fatalf("baraka: %+v %v", rl, ok)
+	}
+	if rl, ok := parseList("Order from Costa cutoff 9:20:\n- 1x corto (peter)"); !ok || rl.Restaurant != "Costa" || !rl.HasCutoff || rl.Hour != 9 {
+		t.Fatalf("order from: %+v %v", rl, ok)
 	}
 	for _, s := range []string{
 		"who wants to order from costa today?",
@@ -58,6 +65,12 @@ func TestParseLine(t *testing.T) {
 	}
 	if _, ok := parseLine("- 1x flat white coconut milk (menna)", known); ok {
 		t.Fatal("unknown item parsed")
+	}
+	// Per-person options and option words in parentheses go to the LLM.
+	for _, raw := range []string{"5× corto (Hakam spicy, Yasser)", "1x corto (spicy)", "1x corto (no sugar)"} {
+		if l, ok := parseLine(raw, known); ok {
+			t.Fatalf("%q parsed as %+v", raw, l)
+		}
 	}
 	l, ok := parseLine("- 4x cappuccino massimo skimmed (amged 3, islam 1)", known)
 	if !ok || l.Names[0].Qty != 3 || l.Names[1].Qty != 1 {
@@ -113,5 +126,32 @@ func TestLooksLikeOrder(t *testing.T) {
 		if looksLikeOrder(s, items) {
 			t.Fatalf("chatter sent to LLM: %q", s)
 		}
+	}
+}
+
+func TestExpandVariants(t *testing.T) {
+	cases := map[string][]string{
+		"5× 3 strips (Hakam spicy, Yasser, Aloush spicy, Aloush spicy, Yasser spicy)": {
+			"1x 3 strips (Yasser)", "4x 3 strips spicy (Hakam, Aloush 2, Yasser)"},
+		"4× 5 strips (Aloush, Hakam spicy, Yasser spicy, Aloush spicy)": {
+			"1x 5 strips (Aloush)", "3x 5 strips spicy (Hakam, Yasser, Aloush)"},
+		"2× wagbet Baraka (Yasser, Hakam spicy)": {"1x wagbet Baraka (Yasser)", "1x wagbet Baraka spicy (Hakam)"},
+		// Not split: plain names, wrong count, unknown option words, explicit counts.
+		"2× ranch sauce (Hakam, Aloush)":                 {"2× ranch sauce (Hakam, Aloush)"},
+		"3× 3 strips (Hakam spicy, Yasser)":              {"3× 3 strips (Hakam spicy, Yasser)"},
+		"2× 3 strips (Hakam onion, Yasser)":              {"2× 3 strips (Hakam onion, Yasser)"},
+		"4x corto (amged 3, islam 1)":                    {"4x corto (amged 3, islam 1)"},
+		"1x cappuccino massimo (coconut milk) (yasmina)": {"1x cappuccino massimo (coconut milk) (yasmina)"},
+	}
+	for in, want := range cases {
+		got := expandVariants(in)
+		if strings.Join(got, " | ") != strings.Join(want, " | ") {
+			t.Errorf("%q:\n got  %q\n want %q", in, got, want)
+		}
+	}
+	// The split lines parse back with the right shares.
+	l, ok := parseLine("4x 3 strips spicy (Hakam, Aloush 2, Yasser)", map[string]string{phraseKey("3 strips spicy"): "S"})
+	if !ok || l.Qty != 4 || l.Names[1].Qty != 2 || l.Names[0].Qty != 0 {
+		t.Fatalf("parse back: %+v %v", l, ok)
 	}
 }
