@@ -38,8 +38,8 @@ type Gemini struct {
 	Log     *slog.Logger
 }
 
-// DefaultRetries is used by New.
-const DefaultRetries = 2
+// DefaultRetries is used by New: 1 try + 3 retries = 4 attempts.
+const DefaultRetries = 3
 
 // New returns a Gemini client.
 func New(key, model, thinking string) *Gemini {
@@ -51,7 +51,7 @@ func New(key, model, thinking string) *Gemini {
 	}
 	return &Gemini{Key: key, Model: model, Thinking: thinking, BaseURL: "https://generativelanguage.googleapis.com",
 		HTTP: &http.Client{Timeout: 60 * time.Second}, Retries: DefaultRetries,
-		Backoff: []time.Duration{2 * time.Second, 5 * time.Second}, Log: slog.Default()}
+		Backoff: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}, Log: slog.Default()}
 }
 
 const systemPrompt = `You read one message from a group chat where friends order food together, and you return JSON describing it. Messages can be English, Arabic, or Franco-Arabic (Arabic written in Latin letters, with digits like 2, 3, 5, 7 for Arabic sounds).

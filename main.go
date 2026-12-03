@@ -13,7 +13,7 @@
 //	GEMINI_API_KEY          Google AI Studio key (required)
 //	GEMINI_MODEL            Gemini model (default gemini-flash-latest)
 //	GEMINI_THINKING         Gemini 3 thinking level: minimal (default), low, medium, high, or off
-//	GEMINI_RETRIES          retries when Gemini is unavailable (default 2; 0 = off)
+//	GEMINI_RETRIES          retries when Gemini is unavailable (default 3, i.e. 4 attempts; 0 = off)
 //	DB_PATH                 SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
 //	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali (never in real groups)

@@ -37,7 +37,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Close summary | Posted **in the group** (no DM for now) |
 | Bot language | English (understands Arabic / Franco-Arabic input) |
 | Bot noise | React instead of sending messages wherever possible |
-| LLM error / quota exhausted | Retry up to `GEMINI_RETRIES` times (default 2, after ~2 s then ~5 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
+| LLM error / quota exhausted | Retry up to `GEMINI_RETRIES` times (default 3, i.e. 4 attempts, after ~2 s, ~5 s, then ~10 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
 | Retention | Order data deleted 1 week after the order was opened, **except** orders where someone still owes: those stay (and get reminders) until everyone has paid |
 | Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), name↔account links |
 | Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
