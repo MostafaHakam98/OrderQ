@@ -1,0 +1,427 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"orderbot/store"
+)
+
+// --- fakes ---
+
+type sent struct{ chat, id, text string }
+
+type fakeMessenger struct {
+	n         int
+	sent      []sent
+	edits     map[string]string // msg id -> latest text
+	reactions map[string]string // msg id -> emoji
+}
+
+func newFakeMessenger() *fakeMessenger {
+	return &fakeMessenger{edits: map[string]string{}, reactions: map[string]string{}}
+}
+
+func (f *fakeMessenger) SendText(_ context.Context, chat, text string) (string, error) {
+	f.n++
+	id := fmt.Sprintf("bot%d", f.n)
+	f.sent = append(f.sent, sent{chat, id, text})
+	return id, nil
+}
+
+func (f *fakeMessenger) EditText(_ context.Context, _, id, text string) error {
+	f.edits[id] = text
+	return nil
+}
+
+func (f *fakeMessenger) React(_ context.Context, _, id, emoji string) error {
+	f.reactions[id] = emoji
+	return nil
+}
+
+type fakeLLM struct {
+	next  []Interpretation
+	calls []Context
+}
+
+func (f *fakeLLM) Interpret(_ context.Context, c Context) (Interpretation, error) {
+	f.calls = append(f.calls, c)
+	if len(f.next) == 0 {
+		return Interpretation{Intent: IntentNone, Confident: true}, nil
+	}
+	in := f.next[0]
+	f.next = f.next[1:]
+	return in, nil
+}
+
+type harness struct {
+	t   *testing.T
+	b   *Bot
+	msg *fakeMessenger
+	llm *fakeLLM
+	st  *store.Store
+	now time.Time
+	n   int
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	loc, _ := time.LoadLocation("Africa/Cairo")
+	h := &harness{t: t, msg: newFakeMessenger(), llm: &fakeLLM{}, st: st,
+		now: time.Date(2026, 12, 3, 12, 0, 0, 0, loc)}
+	h.b, err = New(Config{Messenger: h.msg, LLM: h.llm, Store: st, BotUsername: "orderbot", Location: loc,
+		Now: func() time.Time { return h.now }, Rand: rand.New(rand.NewPCG(1, 2))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+var (
+	islam = Member{ID: "1", Name: "Islam Ahmed", Username: "islam_a"}
+	ali   = Member{ID: "3", Name: "Ali"}
+	omar  = Member{ID: "4", Name: "Omar"}
+	marv  = Member{ID: "5", Name: "Marven Fawzy"}
+)
+
+// say sends a message whose interpretation is in; it returns the message id.
+func (h *harness) say(from Member, in *Interpretation, opts ...func(*Message)) string {
+	h.n++
+	m := Message{ChatID: "g", MsgID: fmt.Sprintf("u%d", h.n), From: from, Text: "text"}
+	for _, o := range opts {
+		o(&m)
+	}
+	if in != nil {
+		h.llm.next = append(h.llm.next, *in)
+	}
+	h.b.HandleMessage(context.Background(), m)
+	return m.MsgID
+}
+
+func mention(m *Message) { m.MentionsBot = true }
+
+func replyTo(id string) func(*Message) { return func(m *Message) { m.ReplyToMsgID = id } }
+
+func names(ns ...string) []NameQty {
+	out := make([]NameQty, len(ns))
+	for i, n := range ns {
+		out[i] = NameQty{Name: n}
+	}
+	return out
+}
+
+// The three lists from the real group chat, as the LLM returns them.
+func lamada1() []ItemLine {
+	return []ItemLine{
+		{Item: "crispy zinger tortella", Qty: 4, Names: names("amged", "islam")},
+		{Item: "\u2060sauce gebna", Qty: 2},
+		{Item: "crispy tortella not spicy", Qty: 1, Names: names("yasmina")},
+		{Item: "crispy zinger fino xl", Qty: 1, Names: names("marven")},
+		{Item: "paneh xl fini", Qty: 1, Names: names("marven")},
+		{Item: "double lambirger", Qty: 1, Names: names("david")},
+	}
+}
+
+func lamada2() []ItemLine {
+	l := lamada1()
+	l[1].Qty = 1
+	return append(l,
+		ItemLine{Item: "shish tawook tortella", Qty: 1},
+		ItemLine{Item: "sweet chilli sauce", Qty: 2})
+}
+
+func lamada3() []ItemLine {
+	return append(lamada2(), ItemLine{Item: "el akil pane", Qty: 1, Names: names("Omar")})
+}
+
+func list(lines []ItemLine) *Interpretation {
+	return &Interpretation{Intent: IntentOrderList, Confident: true, OrderRef: "Lamada", Lines: lines}
+}
+
+func (h *harness) open(from Member) string {
+	return h.say(from, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada"}, mention)
+}
+
+// --- tests ---
+
+func TestIgnoresMessagesWithoutOrderOrMention(t *testing.T) {
+	h := newHarness(t)
+	h.say(ali, nil)
+	if len(h.llm.calls) != 0 {
+		t.Fatal("LLM called without an order or a mention")
+	}
+}
+
+func TestFullLamadaFlow(t *testing.T) {
+	h := newHarness(t)
+	start := h.open(islam)
+	if h.msg.reactions[start] != ReactOK {
+		t.Fatalf("open: reaction %q", h.msg.reactions[start])
+	}
+
+	for _, step := range []struct {
+		from  Member
+		lines []ItemLine
+	}{{islam, lamada1()}, {ali, lamada2()}, {omar, lamada3()}} {
+		id := h.say(step.from, list(step.lines))
+		if h.msg.reactions[id] != ReactOK {
+			t.Fatalf("list by %s: reaction %q", step.from.Name, h.msg.reactions[id])
+		}
+	}
+	// Sender account names must never reach the LLM.
+	for _, c := range h.llm.calls {
+		for _, o := range c.Orders {
+			for _, l := range o.Lines {
+				for _, n := range l.Names {
+					if n == "Islam Ahmed" || n == "Ali" {
+						t.Fatalf("account name sent to LLM: %v", l)
+					}
+				}
+			}
+		}
+	}
+
+	// Only the initiator can close.
+	id := h.say(ali, &Interpretation{Intent: IntentClose, Confident: true})
+	if h.msg.reactions[id] != ReactHuh {
+		t.Fatal("non-initiator closed the order")
+	}
+	h.say(ali, nil, replyTo(id), func(m *Message) { m.Text = "?" })
+	if last := h.msg.sent[len(h.msg.sent)-1].text; !strings.Contains(last, "Only Islam Ahmed") {
+		t.Fatalf("? reply: %q", last)
+	}
+
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	summary := h.msg.sent[len(h.msg.sent)-1].text
+	for _, want := range []string{"Lamada order closed", "1. 4x crispy zinger tortella (amged, islam)",
+		"2. 1x sauce gebna (Islam Ahmed)", "9. 1x el akil pane (Omar)", "sauce gebna 2→1 (by Ali)"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary missing %q:\n%s", want, summary)
+		}
+	}
+
+	// Prices in two messages, then the total.
+	h.say(islam, &Interpretation{Intent: IntentSetPrices, Confident: true, Prices: []Price{
+		{1, 85}, {2, 15}, {3, 80}, {4, 120}, {5, 110}}})
+	id = h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Total: 1100, Delivery: 25})
+	if h.msg.reactions[id] != ReactHuh {
+		t.Fatal("split posted with missing prices")
+	}
+	h.say(islam, &Interpretation{Intent: IntentSetPrices, Confident: true, Total: 1100, Delivery: 25, Prices: []Price{
+		{6, 150}, {7, 90}, {8, 10}, {9, 100}}})
+
+	var o *Order
+	for _, x := range h.b.orders {
+		o = x
+	}
+	if o.Status != StatusSplit || len(o.Shares) != 7 {
+		t.Fatalf("status %s, shares %d", o.Status, len(o.Shares))
+	}
+	var total int64
+	byName := map[string]*Share{}
+	for _, s := range o.Shares {
+		total += s.Amount
+		byName[s.Name] = s
+	}
+	if total != 110000 {
+		t.Fatalf("shares add up to %d", total)
+	}
+	// "islam" (written) matched Islam Ahmed's account, so their sauce gebna joins the same share.
+	if s := byName["islam"]; s == nil || s.AccountID != "1" {
+		t.Fatalf("islam share: %+v", s)
+	}
+	if byName["Islam Ahmed"] != nil {
+		t.Fatal("Islam Ahmed got a separate share")
+	}
+
+	// Marven was never seen before; reacting 👍 matches "marven" by first name.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: ReactOK, Added: true})
+	if !byName["marven"].Paid || !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ marven") {
+		t.Fatalf("marven not marked paid:\n%s", h.msg.edits[o.SplitMsgID])
+	}
+	// Removing the reaction marks unpaid again; other emojis are ignored.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: "🔥", Added: false})
+	if !byName["marven"].Paid {
+		t.Fatal("other emoji changed payment")
+	}
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: ReactOK, Added: false})
+	if byName["marven"].Paid {
+		t.Fatal("removing 👍 didn't mark unpaid")
+	}
+
+	// Items were learned.
+	items, _ := h.st.Items("Lamada")
+	if len(items) != 9 {
+		t.Fatalf("learned items: %v", items)
+	}
+
+	// After the split, chatter no longer goes to the LLM.
+	calls := len(h.llm.calls)
+	h.say(ali, nil)
+	if len(h.llm.calls) != calls {
+		t.Fatal("LLM called after the split")
+	}
+}
+
+func TestRepostDroppingLines(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	h.say(islam, list(lamada1()))
+	h.say(ali, list(lamada2()))
+
+	// Ali reposts without Islam's sauce gebna and without his own sweet chilli sauce.
+	l := lamada2()
+	l = append(l[:1], l[2:]...) // drop sauce gebna (Islam's)
+	l = l[:len(l)-1]            // drop sweet chilli sauce (Ali's)
+	id := h.say(ali, list(l))
+	if h.msg.reactions[id] != ReactLook {
+		t.Fatalf("reaction %q, want 👀", h.msg.reactions[id])
+	}
+	o := h.b.orders[0]
+	has := func(item string) bool {
+		for _, x := range o.Lines {
+			if x.Item == item {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("sauce gebna") {
+		t.Fatal("someone else's line was dropped")
+	}
+	if has("sweet chilli sauce") {
+		t.Fatal("poster's own dropped line was kept")
+	}
+}
+
+func TestFreeTextChanges(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "Pepsi", Qty: 1}}})
+	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi", Qty: 2}}})
+	o := h.b.orders[0]
+	if len(o.Lines) != 2 || o.Lines[0].OwnerID != "3" || o.Lines[1].OwnerID != "4" {
+		t.Fatalf("lines: %+v %+v", o.Lines[0], o.Lines[1])
+	}
+	// "remove my pepsi" from Omar removes only his.
+	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "remove", Item: "pepsi"}}})
+	if len(o.Lines) != 1 || o.Lines[0].OwnerID != "3" {
+		t.Fatalf("after remove: %+v", o.Lines)
+	}
+	// Removing something that isn't there changes nothing and reacts 🤔.
+	id := h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{
+		{Op: "add", Item: "fries", Qty: 1}, {Op: "remove", Item: "burger"}}})
+	if h.msg.reactions[id] != ReactHuh || len(o.Lines) != 1 {
+		t.Fatalf("partial change applied: %+v", o.Lines)
+	}
+}
+
+func TestRoutingWithTwoOrders(t *testing.T) {
+	h := newHarness(t)
+	a := h.open(islam)
+	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Koshary"}, mention)
+
+	add := &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}}
+	id := h.say(omar, add)
+	if h.msg.reactions[id] != ReactHuh {
+		t.Fatal("ambiguous message was applied")
+	}
+	h.say(omar, add, replyTo(a))
+	if len(h.b.orders[0].Lines) != 1 || len(h.b.orders[1].Lines) != 0 {
+		t.Fatal("reply didn't route to the Lamada order")
+	}
+	ref := *add
+	ref.OrderRef = "koshary"
+	h.say(omar, &ref)
+	if len(h.b.orders[1].Lines) != 1 {
+		t.Fatal("order_ref didn't route to the Koshary order")
+	}
+}
+
+func TestUnsureDoesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	id := h.say(islam, &Interpretation{Intent: IntentClose, Confident: false})
+	if h.msg.reactions[id] != ReactHuh || h.b.orders[0].Status != StatusOpen {
+		t.Fatal("unsure close was applied")
+	}
+}
+
+func TestTickAutoCloseReminderRetention(t *testing.T) {
+	h := newHarness(t)
+	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada", CloseInMinutes: 30}, mention)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	o := h.b.orders[0]
+
+	h.now = h.now.Add(29 * time.Minute)
+	h.b.Tick(context.Background())
+	if o.Status != StatusOpen {
+		t.Fatal("closed too early")
+	}
+	h.now = h.now.Add(time.Minute)
+	h.b.Tick(context.Background())
+	if o.Status != StatusClosed {
+		t.Fatal("timer didn't close the order")
+	}
+
+	h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, 20}}, Total: 30, Delivery: 10})
+	if o.Status != StatusSplit {
+		t.Fatal("not split")
+	}
+
+	// Reminders: exactly one per day, between 10:00 and 19:00 Cairo time.
+	sentBefore := len(h.msg.sent)
+	day := h.now
+	for h.now = day; h.now.Before(day.Add(48 * time.Hour)); h.now = h.now.Add(5 * time.Minute) {
+		h.b.Tick(context.Background())
+	}
+	var reminders []time.Time
+	for _, s := range h.msg.sent[sentBefore:] {
+		if strings.HasPrefix(s.text, "Payment reminder") {
+			reminders = append(reminders, time.Time{})
+		}
+	}
+	if len(reminders) != 2 {
+		t.Fatalf("got %d reminders in 2 days", len(reminders))
+	}
+	if hr := h.b.nextReminder.In(h.b.loc).Hour(); hr < 10 || hr >= 19 {
+		t.Fatalf("reminder at hour %d", hr)
+	}
+
+	// Unpaid orders are kept past a week; once paid they are deleted.
+	h.now = o.CreatedAt.Add(8 * 24 * time.Hour)
+	h.b.Tick(context.Background())
+	if len(h.b.orders) != 1 {
+		t.Fatal("unpaid order deleted")
+	}
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: ali, Emoji: ReactOK, Added: true})
+	h.b.Tick(context.Background())
+	if len(h.b.orders) != 0 {
+		t.Fatal("paid order not deleted after a week")
+	}
+	if stored, _ := h.st.LoadOrders(); len(stored) != 0 {
+		t.Fatal("order still in the database")
+	}
+}
+
+func TestOrdersSurviveRestart(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	h.say(islam, list(lamada1()))
+	b2, err := New(Config{Messenger: h.msg, LLM: h.llm, Store: h.st, Location: h.b.loc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b2.orders) != 1 || len(b2.orders[0].Lines) != 6 || b2.orders[0].ID == 0 {
+		t.Fatalf("reloaded: %+v", b2.orders)
+	}
+}
