@@ -5,6 +5,7 @@
 //	TELEGRAM_TOKEN  bot token from @BotFather (required)
 //	GEMINI_API_KEY  Google AI Studio key (required)
 //	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
+//	GEMINI_THINKING Gemini 3 thinking level: minimal (default), low, medium, high, or off
 //	DB_PATH         SQLite file (default /data/orderbot.db)
 package main
 
@@ -56,13 +57,13 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	gem := llm.New(key, os.Getenv("GEMINI_MODEL"))
+	gem := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
 
 	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log})
 	if err != nil {
 		return err
 	}
-	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "db", dbPath)
+	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "db", dbPath)
 
 	go func() {
 		t := time.NewTicker(15 * time.Second)

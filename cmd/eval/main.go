@@ -41,7 +41,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "GEMINI_API_KEY is not set")
 		os.Exit(2)
 	}
-	g := llm.New(key, os.Getenv("GEMINI_MODEL"))
+	g := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
 
 	samples := []sample{
 		{"@orderbot order from Lamada, close in 30 min", "", func(in bot.Interpretation) string {

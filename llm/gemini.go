@@ -17,20 +17,27 @@ import (
 // DefaultModel always points at Google's current Flash model.
 const DefaultModel = "gemini-flash-latest"
 
+// DefaultThinking keeps Gemini 3 models fast; this task is extraction, not reasoning.
+const DefaultThinking = "minimal"
+
 // Gemini calls the Gemini generateContent endpoint.
 type Gemini struct {
-	Key     string
-	Model   string
-	BaseURL string // default https://generativelanguage.googleapis.com
-	HTTP    *http.Client
+	Key      string
+	Model    string
+	Thinking string // Gemini 3 thinkingLevel (minimal, low, medium, high); "off" = don't send
+	BaseURL  string // default https://generativelanguage.googleapis.com
+	HTTP     *http.Client
 }
 
 // New returns a Gemini client.
-func New(key, model string) *Gemini {
+func New(key, model, thinking string) *Gemini {
 	if model == "" {
 		model = DefaultModel
 	}
-	return &Gemini{Key: key, Model: model, BaseURL: "https://generativelanguage.googleapis.com",
+	if thinking == "" {
+		thinking = DefaultThinking
+	}
+	return &Gemini{Key: key, Model: model, Thinking: thinking, BaseURL: "https://generativelanguage.googleapis.com",
 		HTTP: &http.Client{Timeout: 60 * time.Second}}
 }
 
@@ -75,8 +82,14 @@ func schema() map[string]any {
 	integer := map[string]any{"type": "INTEGER"}
 	number := map[string]any{"type": "NUMBER"}
 	names := map[string]any{"type": "ARRAY", "items": nameQtySchema()}
+	// Every field is required: Gemini tends to leave out optional fields
+	// (it returned no "lines" for a full list). Unused fields come back empty.
+	order := []string{"intent", "confident", "order_ref", "restaurant", "close_in_minutes", "lines", "ops",
+		"prices", "total", "delivery", "rename_line", "rename_to", "merge_from", "merge_into", "identity"}
 	return map[string]any{
-		"type": "OBJECT",
+		"type":             "OBJECT",
+		"required":         order,
+		"propertyOrdering": order,
 		"properties": map[string]any{
 			"intent":           map[string]any{"type": "STRING", "enum": bot.Intents},
 			"confident":        map[string]any{"type": "BOOLEAN"},
@@ -105,7 +118,6 @@ func schema() map[string]any {
 			"merge_into":  integer,
 			"identity":    str,
 		},
-		"required": []string{"intent", "confident"},
 	}
 }
 
@@ -126,8 +138,13 @@ type part struct {
 }
 
 type generationConfig struct {
-	ResponseMimeType string         `json:"responseMimeType"`
-	ResponseSchema   map[string]any `json:"responseSchema"`
+	ResponseMimeType string          `json:"responseMimeType"`
+	ResponseSchema   map[string]any  `json:"responseSchema"`
+	ThinkingConfig   *thinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+type thinkingConfig struct {
+	ThinkingLevel string `json:"thinkingLevel"`
 }
 
 type response struct {
@@ -152,10 +169,14 @@ func (g *Gemini) Interpret(ctx context.Context, c bot.Context) (bot.Interpretati
 	if err != nil {
 		return out, err
 	}
+	gc := generationConfig{ResponseMimeType: "application/json", ResponseSchema: schema()}
+	if g.Thinking != "" && g.Thinking != "off" {
+		gc.ThinkingConfig = &thinkingConfig{ThinkingLevel: g.Thinking}
+	}
 	body, err := json.Marshal(request{
 		SystemInstruction: content{Parts: []part{{Text: systemPrompt}}},
 		Contents:          []content{{Role: "user", Parts: []part{{Text: string(input)}}}},
-		GenerationConfig:  generationConfig{ResponseMimeType: "application/json", ResponseSchema: schema()},
+		GenerationConfig:  gc,
 	})
 	if err != nil {
 		return out, err

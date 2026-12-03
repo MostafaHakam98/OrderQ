@@ -156,6 +156,11 @@ func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 		"reaction": []reactionType{{Type: "emoji", Emoji: emoji}}}, nil)
 }
 
+// Typing shows "typing…" in the chat for about 5 seconds.
+func (c *Client) Typing(ctx context.Context, chatID string) error {
+	return c.call(ctx, "sendChatAction", map[string]any{"chat_id": chatID, "action": "typing"}, nil)
+}
+
 // Run polls Telegram for updates until ctx is cancelled.
 func (c *Client) Run(ctx context.Context, h Handler) {
 	var offset int64

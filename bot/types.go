@@ -101,6 +101,11 @@ type Messenger interface {
 	React(ctx context.Context, chatID, msgID, emoji string) error
 }
 
+// Typer is optional for a Messenger: it shows "typing…" while the bot thinks.
+type Typer interface {
+	Typing(ctx context.Context, chatID string) error
+}
+
 // Store keeps orders and the few permanent things the bot learns.
 type Store interface {
 	SaveOrder(id int64, chatID string, created time.Time, data []byte) (int64, error)

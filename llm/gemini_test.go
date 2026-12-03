@@ -29,7 +29,7 @@ func TestInterpret(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("k", "m1")
+	g := New("k", "m1", "")
 	g.BaseURL = srv.URL
 	in, err := g.Interpret(context.Background(), bot.Context{Message: "Lamada order:\n- 4x crispy zinger tortella(amged, islam)"})
 	if err != nil {
@@ -40,6 +40,9 @@ func TestInterpret(t *testing.T) {
 	}
 	if got.GenerationConfig.ResponseMimeType != "application/json" || got.GenerationConfig.ResponseSchema == nil {
 		t.Fatal("JSON output not requested")
+	}
+	if got.GenerationConfig.ThinkingConfig == nil || got.GenerationConfig.ThinkingConfig.ThinkingLevel != "minimal" {
+		t.Fatal("thinking level not set")
 	}
 	if !strings.Contains(got.Contents[0].Parts[0].Text, "crispy zinger tortella") {
 		t.Fatal("message not sent")
@@ -52,7 +55,7 @@ func TestInterpretAPIError(t *testing.T) {
 		w.Write([]byte(`{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}`))
 	}))
 	defer srv.Close()
-	g := New("k", "")
+	g := New("k", "", "")
 	g.BaseURL = srv.URL
 	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
 		t.Fatalf("err = %v", err)

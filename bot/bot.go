@@ -114,13 +114,17 @@ func (b *Bot) HandleMessage(ctx context.Context, m Message) {
 		return
 	}
 
+	stopTyping := b.typing(ctx, m.ChatID)
+	started := time.Now()
 	in, err := b.llm.Interpret(ctx, b.context(m, active))
+	took := time.Since(started).Round(100 * time.Millisecond)
+	stopTyping()
 	if err != nil {
-		b.log.Error("llm", "err", err)
+		b.log.Error("llm", "took", took, "err", err)
 		b.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
 		return
 	}
-	b.log.Info("interpreted", "chat", m.ChatID, "msg", m.MsgID, "intent", in.Intent, "confident", in.Confident)
+	b.log.Info("interpreted", "chat", m.ChatID, "msg", m.MsgID, "intent", in.Intent, "confident", in.Confident, "took", took)
 	b.apply(ctx, m, in, active)
 }
 
@@ -730,6 +734,32 @@ func (b *Bot) save(o *Order) {
 		return
 	}
 	o.ID = id
+}
+
+// typing shows "typing…" (if the platform supports it) until the returned func is called.
+func (b *Bot) typing(ctx context.Context, chatID string) (stop func()) {
+	t, ok := b.msg.(Typer)
+	if !ok {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(4 * time.Second)
+		defer tick.Stop()
+		for {
+			if err := t.Typing(ctx, chatID); err != nil {
+				b.log.Warn("typing", "err", err)
+			}
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 func (b *Bot) react(ctx context.Context, chatID, msgID, emoji string) {
