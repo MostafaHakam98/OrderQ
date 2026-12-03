@@ -11,22 +11,22 @@ import (
 	"testing"
 	"time"
 
-	"orderbot/bot"
+	"orderbot/api"
 )
 
 type recorder struct {
 	mu        sync.Mutex
-	messages  []bot.Message
-	reactions []bot.Reaction
+	messages  []api.Message
+	reactions []api.Reaction
 }
 
-func (r *recorder) HandleMessage(_ context.Context, m bot.Message) {
+func (r *recorder) HandleMessage(_ context.Context, m api.Message) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.messages = append(r.messages, m)
 }
 
-func (r *recorder) HandleReaction(_ context.Context, x bot.Reaction) {
+func (r *recorder) HandleReaction(_ context.Context, x api.Reaction) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reactions = append(r.reactions, x)

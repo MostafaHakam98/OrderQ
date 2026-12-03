@@ -1,19 +1,27 @@
-// Command orderbot runs the group order bot on Telegram.
+// Command orderbot runs the group order bot: one binary, one container.
+//
+//	bot (Telegram or WhatsApp)  ->  api (order logic)  ->  model (Gemini)
+//	                                    |
+//	                                  store (SQLite)
 //
 // Environment:
 //
-//	TELEGRAM_TOKEN  bot token from @BotFather (required)
-//	GEMINI_API_KEY  Google AI Studio key (required)
-//	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
-//	GEMINI_THINKING Gemini 3 thinking level: minimal (default), low, medium, high, or off
-//	GEMINI_RETRIES  retries when Gemini is unavailable (default 2; 0 = off)
-//	DB_PATH         SQLite file (default /data/orderbot.db)
+//	PLATFORM                telegram (default) or whatsapp
+//	TELEGRAM_TOKEN          bot token from @BotFather (PLATFORM=telegram)
+//	WHATSAPP_PHONE          the bot's number, digits only, to link it the first time (PLATFORM=whatsapp)
+//	WHATSAPP_DB             WhatsApp login session (default /data/whatsapp.db)
+//	GEMINI_API_KEY          Google AI Studio key (required)
+//	GEMINI_MODEL            Gemini model (default gemini-flash-latest)
+//	GEMINI_THINKING         Gemini 3 thinking level: minimal (default), low, medium, high, or off
+//	GEMINI_RETRIES          retries when Gemini is unavailable (default 2; 0 = off)
+//	DB_PATH                 SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
-//	DEV_IMPERSONATE 1 = testing: "as ali: ..." acts as Ali (never in real groups)
+//	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali (never in real groups)
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,10 +31,10 @@ import (
 	"time"
 	_ "time/tzdata" // Africa/Cairo without OS time zone files
 
+	"orderbot/api"
 	"orderbot/bot"
-	"orderbot/llm"
+	"orderbot/model/gemini"
 	"orderbot/store"
-	"orderbot/telegram"
 )
 
 func main() {
@@ -38,50 +46,52 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
-	token, key := os.Getenv("TELEGRAM_TOKEN"), os.Getenv("GEMINI_API_KEY")
-	if token == "" || key == "" {
-		log.Error("TELEGRAM_TOKEN and GEMINI_API_KEY must be set (see .env.example)")
-		os.Exit(2)
+	key := os.Getenv("GEMINI_API_KEY")
+	if key == "" {
+		return errors.New("GEMINI_API_KEY must be set (see .env.example)")
 	}
-	dbPath := os.Getenv("DB_PATH")
-	if dbPath == "" {
-		dbPath = "/data/orderbot.db"
+	retries, err := intEnv("GEMINI_RETRIES", gemini.DefaultRetries, 0)
+	if err != nil {
+		return err
 	}
+	cutoffMinutes, err := intEnv("DEFAULT_CUTOFF_MINUTES", 30, 1)
+	if err != nil {
+		return err
+	}
+	dbPath := envOr("DB_PATH", "/data/orderbot.db")
+	dev := os.Getenv("DEV_IMPERSONATE") == "1"
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// bot: the chat platform, chosen by config.
+	platform, err := bot.New(bot.Config{
+		Platform:      os.Getenv("PLATFORM"),
+		TelegramToken: os.Getenv("TELEGRAM_TOKEN"),
+		WhatsAppDB:    envOr("WHATSAPP_DB", "/data/whatsapp.db"),
+		WhatsAppPhone: os.Getenv("WHATSAPP_PHONE"),
+		Log:           log,
+	})
+	if err != nil {
+		return err
+	}
+	name, err := platform.Connect(ctx)
+	if err != nil {
+		return err
+	}
+
+	// model: the LLM.
+	model := gemini.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
+	model.Retries, model.Log = retries, log
+
+	// api: the order logic, with its store.
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-
-	tg := telegram.New(token, log)
-	me, err := tg.Me(ctx)
-	if err != nil {
-		return err
-	}
-	gem := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
-	gem.Log = log
-	if v := os.Getenv("GEMINI_RETRIES"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return fmt.Errorf("GEMINI_RETRIES must be 0 or more, got %q", v)
-		}
-		gem.Retries = n
-	}
-
-	dev := os.Getenv("DEV_IMPERSONATE") == "1"
-	cutoff := 30 * time.Minute
-	if v := os.Getenv("DEFAULT_CUTOFF_MINUTES"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 {
-			return fmt.Errorf("DEFAULT_CUTOFF_MINUTES must be a positive number of minutes, got %q", v)
-		}
-		cutoff = time.Duration(n) * time.Minute
-	}
-	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log,
+	cutoff := time.Duration(cutoffMinutes) * time.Minute
+	service, err := api.New(api.Config{Chat: platform, Model: model, Store: st, BotUsername: name, Log: log,
 		DevImpersonate: dev, DefaultCutoff: cutoff})
 	if err != nil {
 		return err
@@ -89,7 +99,8 @@ func run(log *slog.Logger) error {
 	if dev {
 		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
 	}
-	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "retries", gem.Retries, "default_cutoff", cutoff, "db", dbPath)
+	log.Info("started", "platform", envOr("PLATFORM", "telegram"), "bot", "@"+name, "model", model.Model,
+		"thinking", model.Thinking, "retries", model.Retries, "default_cutoff", cutoff, "db", dbPath)
 
 	go func() {
 		t := time.NewTicker(15 * time.Second)
@@ -99,11 +110,30 @@ func run(log *slog.Logger) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				b.Tick(ctx)
+				service.Tick(ctx)
 			}
 		}
 	}()
-	tg.Run(ctx, b)
+	platform.Run(ctx, service)
 	log.Info("stopped")
 	return nil
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func intEnv(name string, def, min int) (int, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < min {
+		return 0, fmt.Errorf("%s must be a whole number of at least %d, got %q", name, min, v)
+	}
+	return n, nil
 }

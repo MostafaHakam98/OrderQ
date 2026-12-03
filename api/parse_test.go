@@ -1,4 +1,4 @@
-package bot
+package api
 
 import (
 	"strings"
@@ -124,7 +124,7 @@ func TestLooksLikeOrder(t *testing.T) {
 	}
 	for _, s := range []string{"good morning", "who's coming to the office?", "haha ok"} {
 		if looksLikeOrder(s, items) {
-			t.Fatalf("chatter sent to LLM: %q", s)
+			t.Fatalf("chatter sent to the LLM: %q", s)
 		}
 	}
 }

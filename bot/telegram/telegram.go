@@ -19,16 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"orderbot/bot"
+	"orderbot/api"
 )
 
-// Handler receives events from Telegram.
-type Handler interface {
-	HandleMessage(ctx context.Context, m bot.Message)
-	HandleReaction(ctx context.Context, r bot.Reaction)
-}
-
-// Client is a minimal Telegram Bot API client. It implements bot.Messenger.
+// Client is a minimal Telegram Bot API client. It implements api.Chat.
 type Client struct {
 	token string
 	base  string
@@ -136,6 +130,12 @@ func (c *Client) call(ctx context.Context, method string, params, out any) error
 	return nil
 }
 
+// Connect checks the token and returns the bot's username (used to detect mentions).
+func (c *Client) Connect(ctx context.Context) (string, error) {
+	me, err := c.Me(ctx)
+	return me.Username, err
+}
+
 // Me fetches the bot's own account (its username is used to detect mentions).
 func (c *Client) Me(ctx context.Context) (User, error) {
 	err := c.call(ctx, "getMe", struct{}{}, &c.me)
@@ -200,7 +200,7 @@ func (c *Client) Typing(ctx context.Context, chatID string) error {
 }
 
 // Run polls Telegram for updates until ctx is cancelled.
-func (c *Client) Run(ctx context.Context, h Handler) {
+func (c *Client) Run(ctx context.Context, h api.Handler) {
 	var offset int64
 	for ctx.Err() == nil {
 		var updates []update
@@ -223,7 +223,7 @@ func (c *Client) Run(ctx context.Context, h Handler) {
 	}
 }
 
-func (c *Client) dispatch(ctx context.Context, u update, h Handler) {
+func (c *Client) dispatch(ctx context.Context, u update, h api.Handler) {
 	switch {
 	case u.Message != nil && u.Message.From != nil && !u.Message.From.IsBot:
 		m := u.Message
@@ -231,7 +231,7 @@ func (c *Client) dispatch(ctx context.Context, u update, h Handler) {
 		if text == "" {
 			text = m.Caption
 		}
-		out := bot.Message{
+		out := api.Message{
 			ChatID:      strconv.FormatInt(m.Chat.ID, 10),
 			MsgID:       strconv.FormatInt(m.MessageID, 10),
 			From:        member(m.From),
@@ -253,7 +253,7 @@ func (c *Client) dispatch(ctx context.Context, u update, h Handler) {
 	case u.MessageReaction != nil && u.MessageReaction.User != nil && !u.MessageReaction.User.IsBot:
 		r := u.MessageReaction
 		had, has := emojis(r.OldReaction), emojis(r.NewReaction)
-		base := bot.Reaction{ChatID: strconv.FormatInt(r.Chat.ID, 10), MsgID: strconv.FormatInt(r.MessageID, 10), From: member(r.User)}
+		base := api.Reaction{ChatID: strconv.FormatInt(r.Chat.ID, 10), MsgID: strconv.FormatInt(r.MessageID, 10), From: member(r.User)}
 		for e := range has {
 			if !had[e] {
 				base.Emoji, base.Added = e, true
@@ -279,6 +279,6 @@ func emojis(rs []reactionType) map[string]bool {
 	return out
 }
 
-func member(u *User) bot.Member {
-	return bot.Member{ID: strconv.FormatInt(u.ID, 10), Name: strings.TrimSpace(u.FirstName + " " + u.LastName), Username: u.Username}
+func member(u *User) api.Member {
+	return api.Member{ID: strconv.FormatInt(u.ID, 10), Name: strings.TrimSpace(u.FirstName + " " + u.LastName), Username: u.Username}
 }

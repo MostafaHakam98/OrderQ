@@ -1,4 +1,4 @@
-package bot
+package api
 
 import (
 	"context"
@@ -78,7 +78,7 @@ func (f *fakeLLM) Interpret(_ context.Context, c Context) (Interpretation, error
 
 type harness struct {
 	t   *testing.T
-	b   *Bot
+	b   *Service
 	msg *fakeMessenger
 	llm *fakeLLM
 	st  *store.Store
@@ -96,7 +96,7 @@ func newHarness(t *testing.T) *harness {
 	loc, _ := time.LoadLocation("Africa/Cairo")
 	h := &harness{t: t, msg: newFakeMessenger(), llm: &fakeLLM{}, st: st,
 		now: time.Date(2026, 12, 3, 12, 0, 0, 0, loc)}
-	h.b, err = New(Config{Messenger: h.msg, LLM: h.llm, Store: st, BotUsername: "orderbot", Location: loc,
+	h.b, err = New(Config{Chat: h.msg, Model: h.llm, Store: st, BotUsername: "orderbot", Location: loc,
 		Now: func() time.Time { return h.now }, Rand: rand.New(rand.NewPCG(1, 2))})
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestFullLamadaFlow(t *testing.T) {
 			for _, l := range o.Lines {
 				for _, n := range l.Names {
 					if n == "Islam Ahmed" || n == "Ali" {
-						t.Fatalf("account name sent to LLM: %v", l)
+						t.Fatalf("account name sent to the LLM: %v", l)
 					}
 				}
 			}
@@ -453,7 +453,7 @@ func TestOrdersSurviveRestart(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
 	h.say(islam, list(lamada1()))
-	b2, err := New(Config{Messenger: h.msg, LLM: h.llm, Store: h.st, Location: h.b.loc})
+	b2, err := New(Config{Chat: h.msg, Model: h.llm, Store: h.st, Location: h.b.loc})
 	if err != nil {
 		t.Fatal(err)
 	}

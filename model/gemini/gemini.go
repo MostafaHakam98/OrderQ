@@ -1,5 +1,5 @@
-// Package llm implements bot.Interpreter with Google's Gemini API over plain HTTP.
-package llm
+// Package gemini implements api.Model with Google's Gemini API over plain HTTP.
+package gemini
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"orderbot/bot"
+	"orderbot/api"
 )
 
 // DefaultModel always points at Google's current Flash model.
@@ -105,7 +105,7 @@ func schema() map[string]any {
 		"required":         order,
 		"propertyOrdering": order,
 		"properties": map[string]any{
-			"intent":           map[string]any{"type": "STRING", "enum": bot.Intents},
+			"intent":           map[string]any{"type": "STRING", "enum": api.Intents},
 			"confident":        map[string]any{"type": "BOOLEAN"},
 			"order_ref":        str,
 			"restaurant":       str,
@@ -184,8 +184,8 @@ type response struct {
 }
 
 // Interpret sends the context to Gemini and parses its JSON answer.
-func (g *Gemini) Interpret(ctx context.Context, c bot.Context) (bot.Interpretation, error) {
-	var out bot.Interpretation
+func (g *Gemini) Interpret(ctx context.Context, c api.Context) (api.Interpretation, error) {
+	var out api.Interpretation
 	input, err := json.Marshal(c)
 	if err != nil {
 		return out, err
@@ -196,8 +196,8 @@ func (g *Gemini) Interpret(ctx context.Context, c bot.Context) (bot.Interpretati
 
 // ReadReceipt reads a receipt photo and matches it to the order lines.
 // Matching needs more care than parsing, so it thinks at least "low".
-func (g *Gemini) ReadReceipt(ctx context.Context, c bot.ReceiptContext, image []byte, mime string) (bot.Receipt, error) {
-	var out bot.Receipt
+func (g *Gemini) ReadReceipt(ctx context.Context, c api.ReceiptContext, image []byte, mime string) (api.Receipt, error) {
+	var out api.Receipt
 	input, err := json.Marshal(c)
 	if err != nil {
 		return out, err

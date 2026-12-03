@@ -1,4 +1,4 @@
-package bot
+package api
 
 import (
 	"context"
@@ -93,7 +93,7 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 	if o.Restaurant != "Costa" || o.InitiatorName != "hakam" || !o.ClosesAt.Equal(time.Date(2026, 12, 3, 9, 20, 0, 0, loc)) {
 		t.Fatalf("order: %s by %s closes %s", o.Restaurant, o.InitiatorName, o.ClosesAt)
 	}
-	// Only new lines ever reached the LLM: 2 + 2 + 1 + 2 = 7 lines in 4 calls.
+	// Only new lines ever reached the Model: 2 + 2 + 1 + 2 = 7 lines in 4 calls.
 	sent := 0
 	for _, c := range h.llm.calls {
 		sent += strings.Count(c.Message, "\n") - 1

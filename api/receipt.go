@@ -1,4 +1,4 @@
-package bot
+package api
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 // handleImage treats a photo from someone in an order as that order's receipt.
 // The order stays the truth for who ordered what; the receipt gives the prices
 // and fees, and teaches official item names.
-func (b *Bot) handleImage(ctx context.Context, m Message) {
+func (b *Service) handleImage(ctx context.Context, m Message) {
 	o := b.receiptOrder(m)
 	if o == nil {
 		return // not a receipt for any order we know: ignore the photo
@@ -77,7 +77,7 @@ func (b *Bot) handleImage(ctx context.Context, m Message) {
 
 // receiptOrder finds the order a photo belongs to: the one replied to, else
 // the only order (not yet fully paid) that the sender started or ordered in.
-func (b *Bot) receiptOrder(m Message) *Order {
+func (b *Service) receiptOrder(m Message) *Order {
 	var candidates []*Order
 	for _, o := range b.orders {
 		if o.ChatID != m.ChatID || o.Status == StatusCancelled {
@@ -99,7 +99,7 @@ func (b *Bot) receiptOrder(m Message) *Order {
 	return nil
 }
 
-func (b *Bot) inOrder(o *Order, id string) bool {
+func (b *Service) inOrder(o *Order, id string) bool {
 	if o.InitiatorID == id {
 		return true
 	}
@@ -292,7 +292,7 @@ func (f *flow) used(j int) int {
 
 // learnFromReceipt stores official item names and the phrases people used for
 // them. Substitutions and lines matched to several different items teach nothing.
-func (b *Bot) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[string]string) {
+func (b *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[string]string) {
 	learned := map[string]string{}
 	var items []string
 	for _, c := range lines {

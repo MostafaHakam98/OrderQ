@@ -1,4 +1,4 @@
-package llm
+package gemini
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"orderbot/bot"
+	"orderbot/api"
 )
 
 func TestInterpret(t *testing.T) {
@@ -32,11 +32,11 @@ func TestInterpret(t *testing.T) {
 
 	g := New("k", "m1", "")
 	g.BaseURL = srv.URL
-	in, err := g.Interpret(context.Background(), bot.Context{Message: "Lamada order:\n- 4x crispy zinger tortella(amged, islam)"})
+	in, err := g.Interpret(context.Background(), api.Context{Message: "Lamada order:\n- 4x crispy zinger tortella(amged, islam)"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.Intent != bot.IntentOrderList || !in.Confident || len(in.Lines) != 1 || in.Lines[0].Qty != 4 || len(in.Lines[0].Names) != 2 {
+	if in.Intent != api.IntentOrderList || !in.Confident || len(in.Lines) != 1 || in.Lines[0].Qty != 4 || len(in.Lines[0].Names) != 2 {
 		t.Fatalf("got %+v", in)
 	}
 	if got.GenerationConfig.ResponseMimeType != "application/json" || got.GenerationConfig.ResponseSchema == nil {
@@ -58,7 +58,7 @@ func TestInterpretAPIError(t *testing.T) {
 	defer srv.Close()
 	g := New("k", "", "")
 	g.BaseURL, g.Retries = srv.URL, 0
-	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
+	if _, err := g.Interpret(context.Background(), api.Context{}); err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -73,7 +73,7 @@ func TestReadReceipt(t *testing.T) {
 	defer srv.Close()
 	g := New("k", "m1", "")
 	g.BaseURL = srv.URL
-	r, err := g.ReadReceipt(context.Background(), bot.ReceiptContext{Restaurant: "Costa"}, []byte("img"), "image/png")
+	r, err := g.ReadReceipt(context.Background(), api.ReceiptContext{Restaurant: "Costa"}, []byte("img"), "image/png")
 	if err != nil || !r.IsReceipt || r.Items[0].Official() != "Classic Corto (Full Cream Milk, Regular)" || r.Fees[0].Kind != "tip" {
 		t.Fatalf("got %+v %v", r, err)
 	}
@@ -103,20 +103,20 @@ func TestRetriesWhenUnavailable(t *testing.T) {
 	g.BaseURL, g.Backoff, g.Log = srv.URL, []time.Duration{time.Millisecond}, nil
 
 	// Two 503s, then success: within the default 2 retries.
-	in, err := g.Interpret(context.Background(), bot.Context{})
+	in, err := g.Interpret(context.Background(), api.Context{})
 	if err != nil || in.Intent != "none" || calls != 3 {
 		t.Fatalf("err %v, intent %q, calls %d", err, in.Intent, calls)
 	}
 
 	// With 1 retry the second 503 is final.
 	calls, g.Retries = 0, 1
-	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") || calls != 2 {
+	if _, err := g.Interpret(context.Background(), api.Context{}); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") || calls != 2 {
 		t.Fatalf("err %v, calls %d", err, calls)
 	}
 
 	// A bad request is not retried.
 	calls, g.Retries, status = 0, 2, 400
-	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || calls != 1 {
+	if _, err := g.Interpret(context.Background(), api.Context{}); err == nil || calls != 1 {
 		t.Fatalf("400 retried: calls %d", calls)
 	}
 }

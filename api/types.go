@@ -1,4 +1,4 @@
-package bot
+package api
 
 import (
 	"context"
@@ -100,14 +100,20 @@ type Reaction struct {
 	Added  bool
 }
 
-// Messenger sends things to a chat platform.
-type Messenger interface {
+// Chat sends things to a chat platform.
+type Chat interface {
 	SendText(ctx context.Context, chatID, text string) (msgID string, err error)
 	EditText(ctx context.Context, chatID, msgID, text string) error
 	React(ctx context.Context, chatID, msgID, emoji string) error
 }
 
-// Typer is optional for a Messenger: it shows "typing…" while the bot thinks.
+// Handler is what a chat platform calls with incoming events. *Service implements it.
+type Handler interface {
+	HandleMessage(ctx context.Context, m Message)
+	HandleReaction(ctx context.Context, r Reaction)
+}
+
+// Typer is optional for a Chat: it shows "typing…" while the bot thinks.
 type Typer interface {
 	Typing(ctx context.Context, chatID string) error
 }
@@ -125,13 +131,13 @@ type Store interface {
 	NameLinks(chatID string) (map[string]string, error)
 }
 
-// ImageFetcher is optional for a Messenger: it downloads a photo by id.
+// ImageFetcher is optional for a Chat: it downloads a photo by id.
 type ImageFetcher interface {
 	FetchImage(ctx context.Context, imageID string) (data []byte, mime string, err error)
 }
 
-// Interpreter turns a message into structured data (the LLM).
-type Interpreter interface {
+// Model turns a message into structured data (the LLM).
+type Model interface {
 	Interpret(ctx context.Context, c Context) (Interpretation, error)
 	ReadReceipt(ctx context.Context, c ReceiptContext, image []byte, mime string) (Receipt, error)
 }

@@ -1,0 +1,292 @@
+// Package whatsapp connects the bot to WhatsApp as a linked device (like
+// WhatsApp Web), using whatsmeow. It is an unofficial client: use a spare
+// number, not your personal one.
+//
+// First start: set WHATSAPP_PHONE (international format, digits only, e.g.
+// 201001234567). The bot logs an 8-character pairing code; on the phone open
+// WhatsApp → Linked devices → Link a device → Link with phone number instead,
+// and enter it. The session is then kept in WHATSAPP_DB.
+package whatsapp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
+	_ "modernc.org/sqlite"
+
+	"orderbot/api"
+)
+
+// Name is how the bot refers to itself in text sent to the api, so a
+// mention like "@201001234567" reads as "@orderbot".
+const Name = "orderbot"
+
+const memory = 5000 // how many recent messages to remember (for reactions and photos)
+
+// Client is a WhatsApp linked device. It implements api.Chat.
+type Client struct {
+	cli    *whatsmeow.Client
+	phone  string
+	log    *slog.Logger
+	events chan any
+
+	mu       sync.Mutex
+	senders  map[string]types.JID           // chat/msg -> sender, to react to a message
+	images   map[string]*waE2E.ImageMessage // image id -> photo, downloaded only if needed
+	reaction map[string]string              // chat/msg/user -> that user's current reaction
+}
+
+// New opens the session store. phone is only needed for the first link.
+func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	if dbPath == "" {
+		dbPath = "/data/whatsapp.db"
+	}
+	container, err := sqlstore.New(context.Background(), "sqlite",
+		"file:"+dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", waLog.Stdout("whatsapp-db", "WARN", false))
+	if err != nil {
+		return nil, fmt.Errorf("whatsapp session store: %w", err)
+	}
+	device, err := container.GetFirstDevice(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	c := &Client{
+		cli:      whatsmeow.NewClient(device, waLog.Stdout("whatsapp", "WARN", false)),
+		phone:    strings.TrimPrefix(strings.TrimSpace(phone), "+"),
+		log:      log,
+		events:   make(chan any, 256),
+		senders:  map[string]types.JID{},
+		images:   map[string]*waE2E.ImageMessage{},
+		reaction: map[string]string{},
+	}
+	c.cli.AddEventHandler(func(evt any) {
+		if m, ok := evt.(*events.Message); ok {
+			c.events <- m // handled one at a time by Run, off whatsmeow's event loop
+		}
+	})
+	return c, nil
+}
+
+// Connect logs in (linking with a pairing code the first time) and returns
+// the name used for mentions.
+func (c *Client) Connect(ctx context.Context) (string, error) {
+	if c.cli.Store.ID != nil {
+		return Name, c.cli.Connect()
+	}
+	if c.phone == "" {
+		return "", errors.New("this WhatsApp session isn't linked yet: set WHATSAPP_PHONE to the bot's number (digits only, e.g. 201001234567)")
+	}
+	qr, err := c.cli.GetQRChannel(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := c.cli.Connect(); err != nil {
+		return "", err
+	}
+	<-qr // the connection is ready for pairing
+	code, err := c.cli.PairPhone(ctx, c.phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	if err != nil {
+		return "", fmt.Errorf("pairing: %w", err)
+	}
+	c.log.Warn("LINK WHATSAPP: on the bot's phone open WhatsApp → Linked devices → Link a device → Link with phone number instead, and enter this code",
+		"code", code)
+	for item := range qr {
+		switch item.Event {
+		case "success":
+			c.log.Info("whatsapp linked")
+			return Name, nil
+		case "code":
+			continue
+		default:
+			return "", fmt.Errorf("linking failed: %s %v", item.Event, item.Error)
+		}
+	}
+	return "", errors.New("linking timed out: restart to get a new code")
+}
+
+// Run delivers incoming messages and reactions to h until ctx is cancelled.
+func (c *Client) Run(ctx context.Context, h api.Handler) {
+	defer c.cli.Disconnect()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case evt := <-c.events:
+			if m, ok := evt.(*events.Message); ok {
+				c.dispatch(ctx, m, h)
+			}
+		}
+	}
+}
+
+func (c *Client) self() []string {
+	var users []string
+	if c.cli.Store.ID != nil {
+		users = append(users, c.cli.Store.ID.User)
+	}
+	if !c.cli.Store.LID.IsEmpty() {
+		users = append(users, c.cli.Store.LID.User)
+	}
+	return users
+}
+
+func (c *Client) dispatch(ctx context.Context, e *events.Message, h api.Handler) {
+	if e.Info.IsFromMe {
+		return
+	}
+	in, reactions := c.convert(e)
+	for _, r := range reactions {
+		h.HandleReaction(ctx, r)
+	}
+	if in != nil {
+		h.HandleMessage(ctx, *in)
+	}
+}
+
+// convert turns a WhatsApp message into an api message, or into reaction
+// changes (WhatsApp sends the new reaction; "" means it was removed).
+func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
+	chat := e.Info.Chat.String()
+	from := api.Member{ID: e.Info.Sender.ToNonAD().String(), Name: e.Info.PushName}
+	msg := e.Message
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.senders) > memory {
+		clear(c.senders)
+		clear(c.images)
+		clear(c.reaction)
+	}
+
+	if r := msg.GetReactionMessage(); r != nil {
+		target := r.GetKey().GetID()
+		key := chat + "/" + target + "/" + from.ID
+		old, now := c.reaction[key], r.GetText()
+		c.reaction[key] = now
+		var out []api.Reaction
+		if old != "" && old != now {
+			out = append(out, api.Reaction{ChatID: chat, MsgID: target, From: from, Emoji: old, Added: false})
+		}
+		if now != "" && now != old {
+			out = append(out, api.Reaction{ChatID: chat, MsgID: target, From: from, Emoji: now, Added: true})
+		}
+		return nil, out
+	}
+
+	out := &api.Message{ChatID: chat, MsgID: e.Info.ID, From: from, Private: !e.Info.IsGroup}
+	var info *waE2E.ContextInfo
+	switch {
+	case msg.GetConversation() != "":
+		out.Text = msg.GetConversation()
+	case msg.GetExtendedTextMessage() != nil:
+		out.Text = msg.GetExtendedTextMessage().GetText()
+		info = msg.GetExtendedTextMessage().GetContextInfo()
+	case msg.GetImageMessage() != nil:
+		img := msg.GetImageMessage()
+		out.Text, info, out.ImageID = img.GetCaption(), img.GetContextInfo(), e.Info.ID
+		c.images[e.Info.ID] = img
+	default:
+		return nil, nil // stickers, audio, polls...
+	}
+	c.senders[chat+"/"+e.Info.ID] = e.Info.Sender
+
+	self := c.self()
+	isSelf := func(jid string) bool {
+		j, err := types.ParseJID(jid)
+		if err != nil {
+			return false
+		}
+		for _, u := range self {
+			if j.User == u {
+				return true
+			}
+		}
+		return false
+	}
+	if info != nil {
+		out.ReplyToMsgID = info.GetStanzaID()
+		out.ReplyToBot = info.GetParticipant() != "" && isSelf(info.GetParticipant())
+		for _, j := range info.GetMentionedJID() {
+			if isSelf(j) {
+				out.MentionsBot = true
+			}
+		}
+	}
+	for _, u := range self { // "@201001234567" -> "@orderbot" for the LLM
+		out.Text = strings.ReplaceAll(out.Text, "@"+u, "@"+Name)
+	}
+	return out, nil
+}
+
+// SendText sends a plain text message.
+func (c *Client) SendText(ctx context.Context, chatID, text string) (string, error) {
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.cli.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	return resp.ID, err
+}
+
+// EditText edits one of the bot's own messages.
+func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error {
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return err
+	}
+	_, err = c.cli.SendMessage(ctx, jid, c.cli.BuildEdit(jid, msgID, &waE2E.Message{Conversation: proto.String(text)}))
+	return err
+}
+
+// React reacts to a message the bot has seen.
+func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	sender, ok := c.senders[chatID+"/"+msgID]
+	c.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("unknown message %s", msgID)
+	}
+	_, err = c.cli.SendMessage(ctx, jid, c.cli.BuildReaction(jid, sender, msgID, emoji))
+	return err
+}
+
+// Typing shows "typing…" in the chat.
+func (c *Client) Typing(ctx context.Context, chatID string) error {
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return err
+	}
+	return c.cli.SendChatPresence(ctx, jid, types.ChatPresenceComposing, types.ChatPresenceMediaText)
+}
+
+// FetchImage downloads a photo the bot has seen.
+func (c *Client) FetchImage(ctx context.Context, imageID string) ([]byte, string, error) {
+	c.mu.Lock()
+	img, ok := c.images[imageID]
+	c.mu.Unlock()
+	if !ok {
+		return nil, "", fmt.Errorf("unknown image %s", imageID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	data, err := c.cli.Download(ctx, img)
+	return data, img.GetMimetype(), err
+}
