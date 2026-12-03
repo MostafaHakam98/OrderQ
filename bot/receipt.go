@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 )
 
@@ -44,7 +45,7 @@ func (b *Bot) handleImage(ctx context.Context, m Message) {
 		b.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
 		return
 	}
-	b.log.Info("receipt", "chat", m.ChatID, "is_receipt", r.IsReceipt, "items", len(r.Items), "matches", len(r.Matches))
+	b.log.Info("receipt", "chat", m.ChatID, "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
 	if !r.IsReceipt {
 		return
 	}
@@ -111,50 +112,49 @@ func (b *Bot) inOrder(o *Order, id string) bool {
 	return false
 }
 
-// matchReceipt checks the LLM's matching in code and turns it into unit
-// prices per order line. Every order unit must be matched exactly once and
-// every receipt unit used exactly once. It also returns substitution notes,
-// and the aliases that are safe to learn (order item -> official name, only
-// for lines matched to a single receipt item that is the same item).
+// matchReceipt assigns receipt units to order units: every order unit to
+// exactly one receipt unit, every receipt unit used once. Same-item
+// candidates are used first; substitutions only for what is left. It returns
+// unit prices per order line, substitution notes, and the aliases that are
+// safe to learn (lines matched entirely to one same receipt item).
 func matchReceipt(lines []*combinedLine, r Receipt) (map[string]int64, []string, map[string]string, error) {
 	if len(r.Items) == 0 || r.Total <= 0 {
 		return nil, nil, nil, fmt.Errorf("I couldn't read the items and the total")
 	}
 	need := make([]int, len(lines))
-	used := make([]int, len(r.Items))
-	cost := make([]*big.Rat, len(lines))
-	official := make([]map[string]bool, len(lines))
-	same := make([]bool, len(lines))
-	for i := range lines {
-		cost[i] = new(big.Rat)
-		official[i] = map[string]bool{}
-		same[i] = true
+	for i, c := range lines {
+		need[i] = c.Qty
 	}
-	for _, mt := range r.Matches {
-		li, ri := mt.OrderLine-1, mt.ReceiptItem-1
-		if li < 0 || li >= len(lines) || ri < 0 || ri >= len(r.Items) || mt.Qty <= 0 {
-			return nil, nil, nil, fmt.Errorf("the match points at a line that doesn't exist")
-		}
-		it := r.Items[ri]
+	have := make([]int, len(r.Items))
+	for j, it := range r.Items {
 		if it.Qty <= 0 {
 			return nil, nil, nil, fmt.Errorf("%s has no quantity", it.Official())
 		}
-		need[li] += mt.Qty
-		used[ri] += mt.Qty
-		unit := new(big.Rat).Quo(big.NewRat(piasters(it.LinePrice), 1), big.NewRat(int64(it.Qty), 1))
-		cost[li].Add(cost[li], new(big.Rat).Mul(unit, big.NewRat(int64(mt.Qty), 1)))
-		official[li][it.Official()] = true
-		same[li] = same[li] && mt.SameItem
+		have[j] = it.Qty
 	}
+	f := newFlow(need, have)
+	for _, pass := range []bool{true, false} { // exact matches first, then substitutions
+		for _, c := range r.Candidates {
+			li, ri := c.OrderLine-1, c.ReceiptItem-1
+			if li < 0 || li >= len(lines) || ri < 0 || ri >= len(r.Items) {
+				continue
+			}
+			if c.SameItem == pass {
+				f.allow(li, ri, pass)
+			}
+		}
+		f.run()
+	}
+
 	var problems []string
 	for i, c := range lines {
-		if need[i] != c.Qty {
-			problems = append(problems, fmt.Sprintf("line %d (%s) is %dx in the order but %dx on the receipt", c.N, c.Item, c.Qty, need[i]))
+		if got := f.matched(i); got != c.Qty {
+			problems = append(problems, fmt.Sprintf("line %d (%s) is %dx in the order but I found %dx on the receipt", c.N, c.Item, c.Qty, got))
 		}
 	}
-	for i, it := range r.Items {
-		if used[i] != it.Qty {
-			problems = append(problems, fmt.Sprintf("%dx %s on the receipt isn't in the order", it.Qty-used[i], it.Official()))
+	for j, it := range r.Items {
+		if left := it.Qty - f.used(j); left > 0 {
+			problems = append(problems, fmt.Sprintf("%dx %s on the receipt isn't in the order", left, it.Official()))
 		}
 	}
 	if len(problems) > 0 {
@@ -165,21 +165,129 @@ func matchReceipt(lines []*combinedLine, r Receipt) (map[string]int64, []string,
 	var notes []string
 	aliases := map[string]string{}
 	for i, c := range lines {
-		unit := new(big.Rat).Quo(cost[i], big.NewRat(int64(c.Qty), 1))
-		f, _ := unit.Float64()
-		prices[c.key] = int64(f + 0.5)
-		names := make([]string, 0, len(official[i]))
-		for n := range official[i] {
-			names = append(names, n)
+		cost := new(big.Rat)
+		names := map[string]bool{}
+		same := true
+		for j, it := range r.Items {
+			q := f.units(i, j)
+			if q == 0 {
+				continue
+			}
+			unit := new(big.Rat).Quo(big.NewRat(piasters(it.LinePrice), 1), big.NewRat(int64(it.Qty), 1))
+			cost.Add(cost, new(big.Rat).Mul(unit, big.NewRat(int64(q), 1)))
+			names[it.Official()] = true
+			same = same && f.exact(i, j)
 		}
+		unit, _ := new(big.Rat).Quo(cost, big.NewRat(int64(c.Qty), 1)).Float64()
+		prices[c.key] = int64(unit + 0.5)
+		var list []string
+		for n := range names {
+			list = append(list, n)
+		}
+		sort.Strings(list)
 		switch {
-		case !same[i]:
-			notes = append(notes, fmt.Sprintf("%s (%s) was charged as %s", c.Item, strings.Join(c.who, "; "), strings.Join(names, " + ")))
-		case len(names) == 1:
-			aliases[c.key] = names[0]
+		case !same:
+			notes = append(notes, fmt.Sprintf("%s (%s) was charged as %s", c.Item, strings.Join(c.who, "; "), strings.Join(list, " + ")))
+		case len(list) == 1:
+			aliases[c.key] = list[0]
 		}
 	}
 	return prices, notes, aliases, nil
+}
+
+// flow is a tiny max-flow (Edmonds–Karp) from order lines to receipt items.
+type flow struct {
+	n, src, dst int
+	capacity    [][]int
+	isExact     [][]bool
+	lines       int
+}
+
+func newFlow(need, have []int) *flow {
+	n := len(need) + len(have) + 2
+	f := &flow{n: n, src: n - 2, dst: n - 1, lines: len(need)}
+	f.capacity = make([][]int, n)
+	f.isExact = make([][]bool, n)
+	for i := range f.capacity {
+		f.capacity[i] = make([]int, n)
+		f.isExact[i] = make([]bool, n)
+	}
+	for i, q := range need {
+		f.capacity[f.src][i] = q
+	}
+	for j, q := range have {
+		f.capacity[f.lines+j][f.dst] = q
+	}
+	return f
+}
+
+const unlimited = 1 << 30
+
+func (f *flow) allow(line, item int, exact bool) {
+	u, v := line, f.lines+item
+	if f.capacity[u][v] == 0 && f.capacity[v][u] == 0 {
+		f.capacity[u][v] = unlimited
+		f.isExact[u][v] = exact
+	}
+}
+
+func (f *flow) run() {
+	for {
+		prev := make([]int, f.n)
+		for i := range prev {
+			prev[i] = -1
+		}
+		prev[f.src] = f.src
+		queue := []int{f.src}
+		for len(queue) > 0 && prev[f.dst] < 0 {
+			u := queue[0]
+			queue = queue[1:]
+			for v := 0; v < f.n; v++ {
+				if prev[v] < 0 && f.capacity[u][v] > 0 {
+					prev[v] = u
+					queue = append(queue, v)
+				}
+			}
+		}
+		if prev[f.dst] < 0 {
+			return
+		}
+		push := unlimited
+		for v := f.dst; v != f.src; v = prev[v] {
+			push = min(push, f.capacity[prev[v]][v])
+		}
+		for v := f.dst; v != f.src; v = prev[v] {
+			f.capacity[prev[v]][v] -= push
+			f.capacity[v][prev[v]] += push
+		}
+	}
+}
+
+// units is how many units of order line i went to receipt item j.
+func (f *flow) units(i, j int) int {
+	v := f.lines + j
+	if f.capacity[i][v] == 0 && f.capacity[v][i] == 0 {
+		return 0
+	}
+	return f.capacity[v][i] // the reverse capacity is the flow sent
+}
+
+func (f *flow) exact(i, j int) bool { return f.isExact[i][f.lines+j] }
+
+func (f *flow) matched(i int) int {
+	n := 0
+	for j := 0; f.lines+j < f.src; j++ {
+		n += f.units(i, j)
+	}
+	return n
+}
+
+func (f *flow) used(j int) int {
+	n := 0
+	for i := 0; i < f.lines; i++ {
+		n += f.units(i, j)
+	}
+	return n
 }
 
 // learnFromReceipt stores official item names and the phrases people used for

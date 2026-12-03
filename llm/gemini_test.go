@@ -67,7 +67,7 @@ func TestReadReceipt(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &got)
-		w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"is_receipt\":true,\"items\":[{\"name\":\"Classic Corto\",\"options\":\"Full Cream Milk, Regular\",\"qty\":1,\"line_price\":70}],\"subtotal\":70,\"fees\":[{\"label\":\"Rider tip\",\"kind\":\"tip\",\"amount\":10}],\"total\":80,\"matches\":[{\"order_line\":1,\"receipt_item\":1,\"qty\":1,\"same_item\":true}]}"}]}}]}`))
+		w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"is_receipt\":true,\"items\":[{\"name\":\"Classic Corto\",\"options\":\"Full Cream Milk, Regular\",\"qty\":1,\"line_price\":70}],\"subtotal\":70,\"fees\":[{\"label\":\"Rider tip\",\"kind\":\"tip\",\"amount\":10}],\"total\":80,\"candidates\":[{\"order_line\":1,\"receipt_item\":1,\"same_item\":true}]}"}]}}]}`))
 	}))
 	defer srv.Close()
 	g := New("k", "m1", "")

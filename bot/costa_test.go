@@ -56,14 +56,14 @@ func costaReceipt() Receipt {
 			{"Rider tip", "tip", 10},
 		},
 		Total: 1131.98,
-		Matches: []Match{
-			{1, 1, 2, true}, {1, 5, 1, true}, // 3x massimo skimmed over two receipt lines
-			{2, 2, 1, true},
-			{3, 3, 1, true},
-			{4, 4, 1, true},
-			{5, 6, 1, false}, // flat white was replaced: matched by elimination
-			{6, 7, 1, true},
-			{7, 8, 1, true},
+		Candidates: []Candidate{
+			{1, 1, true}, {1, 5, true}, // 3x massimo skimmed over two receipt lines
+			{2, 2, true},
+			{3, 3, true},
+			{4, 4, true},
+			{5, 6, false}, // flat white was replaced: matched by elimination
+			{6, 7, true},
+			{7, 8, true},
 		},
 	}
 }
@@ -181,7 +181,7 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
 
 	r := costaReceipt() // has 9 items; this order has only 3 (2x massimo skimmed, 1x cappuccino M)
-	r.Matches = []Match{r.Matches[0], r.Matches[2]}
+	r.Candidates = []Candidate{r.Candidates[0], r.Candidates[2]}
 	h.llm.receipt = r
 	id := h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
 	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed {

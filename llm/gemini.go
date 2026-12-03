@@ -268,11 +268,10 @@ Read the receipt:
 - fees: every non-item amount that changes the total: delivery fee (kind "delivery"), rider/driver tip (kind "tip"), service fee (kind "service"), tax/VAT (kind "tax"), discounts, vouchers or promos (kind "discount", amount NEGATIVE), anything else (kind "other").
 - subtotal and total as printed.
 
-Match the order to the receipt (matches): for each order line, which receipt item(s) its units became, and how many units each (qty).
-- Use sizes and options: in coffee orders "M" or "medium" is Medio, "L"/"large" is Massimo, "S"/"small" is Primo; when no milk is named the receipt usually shows the default (e.g. Full Cream Milk).
-- One order line can be split over several receipt lines (2x + 1x of the same item), and one receipt line can cover several order lines.
-- Every order unit must be matched exactly once and every receipt unit used exactly once, so the quantities add up on both sides.
-- same_item = true when the receipt item is what was ordered (allowing shortened names, size letters, default options). same_item = false when it is clearly a different product (a substitution), which you can only match by elimination.
+Then list candidates: for each order line, every receipt item it could be. Do not count quantities; the program distributes them.
+- same_item = true when the receipt item is what was ordered: same product, allowing shortened names, other languages (the receipt may be in Arabic while the order is in English or Franco-Arabic: "3 strips" = "وجبه استربس 3 قطع", "spicy" = "حار", "3adi"/regular = "عادي", "white meat" = "صدور", "dark meat" = "وراك", "3eish" = "عيش"), size letters (coffee: "M"/medium = Medio, "L"/large = Massimo, "S"/small = Primo) and default options (no milk named = the default milk; no "spicy" = the regular/عادي version).
+- An order line can have several same_item candidates (one item over two receipt lines), and a receipt item can be a candidate for several order lines.
+- same_item = false: also list receipt items that are a different product but could have replaced the ordered one (a substitution, like a flat white that came as a cappuccino, or regular that came as spicy). These are only used for units that have no same item left.
 - Order line numbers and receipt item numbers both start at 1.
 
 Amounts are plain numbers (EGP), e.g. 230 or 25.99.`
@@ -284,7 +283,7 @@ func receiptSchema() map[string]any {
 	obj := func(props map[string]any, order ...string) map[string]any {
 		return map[string]any{"type": "OBJECT", "properties": props, "required": order, "propertyOrdering": order}
 	}
-	order := []string{"is_receipt", "items", "subtotal", "fees", "total", "matches"}
+	order := []string{"is_receipt", "items", "subtotal", "fees", "total", "candidates"}
 	return obj(map[string]any{
 		"is_receipt": map[string]any{"type": "BOOLEAN"},
 		"items": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
@@ -297,8 +296,8 @@ func receiptSchema() map[string]any {
 			"amount": number,
 		}, "label", "kind", "amount")},
 		"total": number,
-		"matches": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
-			"order_line": integer, "receipt_item": integer, "qty": integer, "same_item": map[string]any{"type": "BOOLEAN"},
-		}, "order_line", "receipt_item", "qty", "same_item")},
+		"candidates": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
+			"order_line": integer, "receipt_item": integer, "same_item": map[string]any{"type": "BOOLEAN"},
+		}, "order_line", "receipt_item", "same_item")},
 	}, order...)
 }

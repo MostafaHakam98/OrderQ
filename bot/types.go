@@ -150,7 +150,9 @@ type Receipt struct {
 	Subtotal  float64       `json:"subtotal"`
 	Fees      []Fee         `json:"fees"`
 	Total     float64       `json:"total"`
-	Matches   []Match       `json:"matches"`
+	// Candidates says which receipt items each order line could be. Code
+	// distributes the quantities, so the LLM never has to count.
+	Candidates []Candidate `json:"candidates"`
 }
 
 // ReceiptItem is one line of a receipt.
@@ -176,12 +178,12 @@ type Fee struct {
 	Amount float64 `json:"amount"`
 }
 
-// Match says that qty units of an order line (1-based) are receipt item
-// ReceiptItem (1-based). SameItem is false for substitutions.
-type Match struct {
+// Candidate says order line OrderLine (1-based) could be receipt item
+// ReceiptItem (1-based). SameItem is false for a different product that could
+// only be a substitution.
+type Candidate struct {
 	OrderLine   int  `json:"order_line"`
 	ReceiptItem int  `json:"receipt_item"`
-	Qty         int  `json:"qty"`
 	SameItem    bool `json:"same_item"`
 }
 
