@@ -145,6 +145,100 @@ as amged: unpaid
 
 After these, only marven shows ✓.
 
+## Costa: header opens the order, receipt photo prices it
+
+Uses your Costa lists and the receipt screenshot. No "@bot" needed: the header opens the
+order, and its cutoff closes it.
+
+**1. Hakam posts the first list** → 👍. The order opens with Hakam as initiator, closing at 9:20 (or 21:20, whichever comes next).
+
+```
+as hakam: Costa Order Cuttoff 9:20:
+- 2x cappuccino massimo skimmed. (Hakam, Ouf)
+- 1x cappuccino M (jumana)
+```
+
+**2. Yasmina reposts with her two lines** → 👍 (only her 2 new lines go to Gemini; check `docker compose logs`)
+
+```
+as yasmina: Costa Order Cuttoff 9:20:
+- 2x cappuccino massimo skimmed. (Hakam, Ouf)
+- 1x cappuccino M (jumana)
+- 1x cappuccino massimo (coconut milk) (yasmina)
+- 1x pan swiss labnah zaatar (yasmina)
+```
+
+**3. Menna adds hers** → 👍
+
+```
+as menna: Costa Order Cuttoff 9:20:
+- 2x cappuccino massimo skimmed. (Hakam, Ouf)
+- 1x cappuccino M (jumana)
+- 1x cappuccino massimo (coconut milk) (yasmina)
+- 1x pan swiss labnah zaatar (yasmina)
+- 1x flat white coconut milk (menna)
+```
+
+**4. Heba joins the first line (2x → 3x) and adds Peter and Nada** → 👍
+
+```
+as heba: Costa Order Cuttoff 9:20:
+- 3x cappuccino massimo skimmed. (Hakam, Ouf,heba)
+- 1x cappuccino M (jumana)
+- 1x cappuccino massimo (coconut milk) (yasmina)
+- 1x pan swiss labnah zaatar (yasmina)
+- 1x flat white coconut milk (menna)
+- 1xcorto(peter)
+- 1x cappuccino M (almond milk) (nada)
+```
+
+**5. Chatter is ignored** (no reaction, no Gemini call):
+
+```
+as jumana: good morning everyone
+```
+
+**6. Hakam closes it** (or wait for the cutoff) → the numbered list, 7 lines, 9 people:
+
+```
+as hakam: khalas, ordering now
+```
+
+**7. Yasmina sends the receipt**: attach the receipt screenshot as a photo with this caption → 👍 and the split:
+
+```
+as yasmina: receipt
+```
+
+Expected:
+
+```
+Costa split: total 1131.98 EGP (delivery/tip 35.99, split equally)
+React 👍 on this message after you pay.
+
+• Hakam: 122.74
+• Ouf: 122.73
+• heba: 122.73
+• jumana: 112.45
+• yasmina: 263.59
+• menna: 155.64
+• peter: 76.46
+• nada: 155.64
+
+Not as ordered:
+- flat white coconut milk (menna) was charged as Cappuccino (Medio, Coconut Milk, Regular)
+```
+
+**8. Next time it's learned**: post this; it opens a new Costa order with **no Gemini call**
+(the logs show no `interpreted` line), and the closing list uses the official names:
+
+```
+as ouf: Costa order cutoff 9:15
+- 1x cappuccino M (ouf)
+- 2x corto (peter, nada)
+- 1x pan swiss labnah zaatar (jumana)
+```
+
 ## Done
 
 Turn test mode off before using the bot in a real group: remove `DEV_IMPERSONATE=1` from

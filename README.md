@@ -29,18 +29,25 @@ Data lives in the `data` Docker volume (one SQLite file).
 
 | You say | Bot |
 |---|---|
-| `@yourbot order from Lamada, close in 30 min` | 👍 (order open; time optional) |
-| a list (`Lamada order:` + lines), reposted and edited as usual | 👍, or 👀 if it kept someone else's line your list left out |
+| a list with a header: `Costa Order Cuttoff 9:20:` + lines | 👍: opens the order (you're the initiator), closes at the cutoff |
+| `@yourbot order from Lamada, close in 30 min` | 👍 (another way to open; time optional) |
+| the list reposted and edited as usual | 👍, or 👀 if it kept someone else's line your list left out |
 | `add 1 pepsi for me`, `remove my fries`, `2 batates for omar` | 👍 |
 | `close it, I'm ordering` (person who opened it) | posts the numbered combined list |
-| `1 is 85, 2 is 15, sauces 10 each` (opener) | 👍 |
-| `total 612 delivery 25` (opener) | posts the split |
+| a photo of the receipt (anyone in the order) | posts the split, priced from the receipt |
+| or typed: `1 is 85, 2 is 15`, then `total 612 delivery 25` (opener) | 👍, then the split |
 | 👍 on the split message | marks you paid (remove it to undo) |
 | `@yourbot I'm marven` | 👍: links you to the name "marven" in lists |
 | reply `?` to a message the bot reacted 🤔 to | one line explaining why |
 
 If several orders are open, reply to the order's opening message so the bot knows which
-one you mean. Unpaid shares get one reminder a day at a random time between 10:00 and
+one you mean.
+
+The bot learns: each receipt teaches the official item names and how your group writes
+them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then read
+without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
+restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
+never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
 19:00 (Cairo). Orders are deleted a week after opening once everyone has paid.
 
 ## Check the LLM

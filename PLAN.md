@@ -1,4 +1,4 @@
-# Order Bot — Plan (draft v2)
+# Order Bot — Plan (draft v3)
 
 A chat bot that collects a group food order, gives the initiator one combined list to
 order from, and posts each person's share after the initiator gives the receipt totals.
@@ -16,11 +16,11 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Language | Go |
 | First platform | Telegram, tested locally (long polling, no public URL needed). WhatsApp later via whatsmeow |
 | LLM | Google Gemini free tier, model configurable (choice still open). Sender account names are never sent, only message text |
-| Parsing | **Always the LLM**, since list formats vary slightly every time. The LLM only *extracts*; plain code does merging, ownership and the split |
+| Parsing | **Plain code first, LLM only for what it doesn't know.** List lines whose item phrase was seen earlier in the order, or learned from past receipts, are read without the LLM; only new lines go to it. The LLM only *extracts*; plain code does merging, ownership and the split. Goal: LLM calls shrink toward zero as aliases build up |
 | Commands | **None.** No prefix; the bot works out intent from plain language |
-| What reaches Gemini | Messages that mention or reply to the bot. While a group has an order that is open **or closed and waiting for prices/total** (the initiator types those in plain words), every message in that group. Once the split is posted, nothing more from it reaches Gemini (payment is a reaction) |
-| Start of an order | A message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
-| Auto-close | Only if a time is given when opening; otherwise closed manually |
+| What reaches Gemini | Messages that mention or reply to the bot; unknown lines of a list; free text while an order is open or waiting for prices **only if it looks like an order** (a number, an order word like add/remove/zawed/shil, or a word from a known item); and one call per receipt photo. Plain chatter is never sent. Payment is a reaction (no LLM) |
+| Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
+| Auto-close | At the cutoff in the list header (or a time given when opening). Orders without a cutoff are closed when stale: after twice the restaurant's usual open time (learned from past orders; at least 30 min), or 3 h when unknown. Empty orders are cancelled instead |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
 | Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too |
 | Order input | Both reposted full lists and free-text orders from each person |
@@ -29,8 +29,8 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Unnamed line (`2x sauce gebna`) | Belongs to whoever added it (the poster of the list that first had it) |
 | Line with several names | `(amged 3, islam 1)` = explicit counts; `(amged, islam)` = split equally |
 | Name ↔ account | Matched against members' usernames / display names (see P5); explicit "I'm X" links stored per group, **never expire** |
-| Receipt | Typed in chat by the initiator. No photo reading in v1 |
-| Fees | Tax/service/discount proportional to subtotal; delivery split equally |
+| Receipt | **Photo from anyone in the order** (Gemini reads it and matches it to the order lines). The order list stays the truth for who ordered what; the receipt gives prices and fees. Code checks every unit is matched exactly once, otherwise 🤔 and nothing changes. Typed prices/total stay as a fallback |
+| Fees | Service fee, tax and discounts proportional to what each person ordered; delivery and rider tip split equally |
 | Currency | EGP, no rounding (see P6) |
 | Payments | A person marks themselves paid by reacting with **👍** on the split message; removing that reaction marks them unpaid again. Other reactions are ignored. Paying for someone else is not supported in v1. No LLM involved |
 | Reminders | Daily, at a **random time between 10:00 and 19:00 Cairo time** (new random time each day): one group message mentioning everyone who still owes |
@@ -39,7 +39,8 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Bot noise | React instead of sending messages wherever possible |
 | LLM error / quota exhausted | React 🤔; the sender resends later. Nothing is queued |
 | Retention | Order data deleted 1 week after the order was opened, **except** orders where someone still owes: those stay (and get reminders) until everyone has paid |
-| Stored permanently | Restaurant names, item names, aliases, name↔account links |
+| Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), each restaurant's usual open time, name↔account links |
+| Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
 
 ---
 
