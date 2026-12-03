@@ -147,7 +147,7 @@ After these, only marven shows ✓.
 
 ## More
 
-For list headers, receipt photos and learning, see [test-flow-learning.md](test-flow-learning.md).
+For list headers, receipt photos and learning, see [test-flow-learning.md](test-flow-learning.md). For per-person options and an Arabic receipt, see [test-flow-baraka.md](test-flow-baraka.md).
 
 ## Done
 
