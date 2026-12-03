@@ -7,6 +7,7 @@
 //	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
 //	GEMINI_THINKING Gemini 3 thinking level: minimal (default), low, medium, high, or off
 //	DB_PATH         SQLite file (default /data/orderbot.db)
+//	DEV_IMPERSONATE 1 = testing: "as ali: ..." acts as Ali (never in real groups)
 package main
 
 import (
@@ -59,9 +60,13 @@ func run(log *slog.Logger) error {
 	}
 	gem := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
 
-	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log})
+	dev := os.Getenv("DEV_IMPERSONATE") == "1"
+	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log, DevImpersonate: dev})
 	if err != nil {
 		return err
+	}
+	if dev {
+		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
 	}
 	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "db", dbPath)
 

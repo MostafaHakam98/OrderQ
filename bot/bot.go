@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/big"
 	"math/rand/v2"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -35,7 +36,13 @@ type Config struct {
 	Now         func() time.Time
 	Rand        *rand.Rand
 	Log         *slog.Logger
+	// DevImpersonate lets one account play several people for testing:
+	// "as ali: add 1 pepsi" is handled as if Ali sent "add 1 pepsi", and
+	// "as ali: paid" / "as ali: unpaid" act like Ali's 👍 on the latest split.
+	DevImpersonate bool
 }
+
+var impersonation = regexp.MustCompile(`(?is)^\s*as\s+([^:\n]{1,40}):\s*(.*)$`)
 
 // Bot is the order bot. It is safe for concurrent use.
 type Bot struct {
@@ -49,6 +56,7 @@ type Bot struct {
 	rnd      *rand.Rand
 	log      *slog.Logger
 
+	dev          bool
 	orders       []*Order
 	members      map[string]map[string]Member // chat -> account id -> member (memory only)
 	reasons      map[string]string            // chat/msg -> why the bot reacted 🤔
@@ -58,7 +66,7 @@ type Bot struct {
 // New creates a bot and loads stored orders.
 func New(c Config) (*Bot, error) {
 	b := &Bot{msg: c.Messenger, llm: c.LLM, st: c.Store, username: c.BotUsername, loc: c.Location,
-		now: c.Now, rnd: c.Rand, log: c.Log,
+		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate,
 		members: map[string]map[string]Member{}, reasons: map[string]string{}}
 	if b.loc == nil {
 		loc, err := time.LoadLocation("Africa/Cairo")
@@ -99,6 +107,23 @@ func (b *Bot) HandleMessage(ctx context.Context, m Message) {
 	defer b.mu.Unlock()
 	if m.Private || m.From.ID == "" {
 		return
+	}
+	if b.dev {
+		if p := impersonation.FindStringSubmatch(m.Text); p != nil {
+			name := clean(p[1])
+			m.From = Member{ID: "dev:" + norm(name), Name: name}
+			m.Text = p[2]
+			if cmd := norm(m.Text); cmd == "paid" || cmd == "unpaid" {
+				b.remember(m.ChatID, m.From)
+				for i := len(b.orders) - 1; i >= 0; i-- {
+					if o := b.orders[i]; o.ChatID == m.ChatID && o.Status == StatusSplit {
+						b.reaction(ctx, Reaction{ChatID: m.ChatID, MsgID: o.SplitMsgID, From: m.From, Emoji: ReactOK, Added: cmd == "paid"})
+						break
+					}
+				}
+				return
+			}
+		}
 	}
 	b.remember(m.ChatID, m.From)
 
@@ -304,7 +329,7 @@ func (b *Bot) open(ctx context.Context, m Message, in Interpretation) {
 
 func (b *Bot) close(ctx context.Context, o *Order) {
 	o.Status = StatusClosed
-	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o))
+	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o, b.resolver(o.ChatID)))
 	if err != nil {
 		b.log.Error("send summary", "err", err)
 	}
@@ -316,7 +341,7 @@ func (b *Bot) refreshSummary(ctx context.Context, o *Order) {
 	if o.SummaryMsgID == "" {
 		return
 	}
-	if err := b.msg.EditText(ctx, o.ChatID, o.SummaryMsgID, summaryText(o)); err != nil {
+	if err := b.msg.EditText(ctx, o.ChatID, o.SummaryMsgID, summaryText(o, b.resolver(o.ChatID))); err != nil {
 		b.log.Error("edit summary", "err", err)
 	}
 }
@@ -474,6 +499,10 @@ func (b *Bot) learn(o *Order) {
 func (b *Bot) HandleReaction(ctx context.Context, r Reaction) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.reaction(ctx, r)
+}
+
+func (b *Bot) reaction(ctx context.Context, r Reaction) {
 	if r.From.ID == "" {
 		return
 	}

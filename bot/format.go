@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func summaryText(o *Order) string {
+func summaryText(o *Order, resolve resolver) string {
 	var sb strings.Builder
 	people := map[string]bool{}
 	for _, l := range o.Lines {
@@ -14,7 +14,11 @@ func summaryText(o *Order) string {
 			people["a:"+l.OwnerID] = true
 		}
 		for _, n := range l.Names {
-			people["n:"+norm(n.Name)] = true
+			if id := resolve(n.Name); id != "" {
+				people["a:"+id] = true
+			} else {
+				people["n:"+norm(n.Name)] = true
+			}
 		}
 	}
 	fmt.Fprintf(&sb, "%s order closed (%d people)\n", o.Restaurant, len(people))
