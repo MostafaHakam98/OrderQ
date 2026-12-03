@@ -64,6 +64,7 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	}
 	if o.Status == StatusOpen {
 		o.Status = StatusClosed
+		o.ClosedAt = b.now()
 	}
 	o.Prices = prices
 	o.Total = piasters(r.Total)

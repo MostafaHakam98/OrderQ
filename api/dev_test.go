@@ -59,10 +59,46 @@ func TestDevFlow(t *testing.T) {
 		t.Fatalf("payments:\n%s", text)
 	}
 
+	// "remind" sends this chat's reminder now: unpaid people with amounts, not
+	// marven (paid), and the daily schedule is untouched.
+	next := h.b.nextReminder
+	as("as islam: remind", nil)
+	rem := h.msg.sent[len(h.msg.sent)-1]
+	t.Log("\n" + rem.text)
+	if rem.chat != "g" || !strings.HasPrefix(rem.text, "Payment reminder") || !strings.Contains(rem.text, "amged 187.18") || strings.Contains(rem.text, "marven") {
+		t.Fatalf("reminder:\n%s", rem.text)
+	}
+	if h.b.nextReminder != next {
+		t.Fatal("remind changed the daily schedule")
+	}
+	// Instapay requests in this chat are reminded too, and a 👍 on that
+	// reminder from the sender closes the request.
+	h.say(me, nil, func(m *Message) { m.Text = "Instapay 50 please 🍩" })
+	as("remind", nil)
+	rem = h.msg.sent[len(h.msg.sent)-1]
+	if !strings.HasPrefix(rem.text, "Instapay reminder: 50.00 EGP to Abdallah") || len(h.b.requests) != 1 || !h.b.requests[0].NextAt.After(h.now) {
+		t.Fatalf("instapay via remind:\n%s", rem.text)
+	}
+	h.react(me, rem.id, ReactOK)
+	if len(h.b.requests) != 0 {
+		t.Fatal("👍 on the remind reminder didn't close the request")
+	}
+
+	// A chat where nobody owes gets told so.
+	h.say(me, nil, func(m *Message) { m.ChatID = "other"; m.Text = "remind" })
+	if rem := h.msg.sent[len(h.msg.sent)-1]; rem.chat != "other" || !strings.HasPrefix(rem.text, "Nobody owes") {
+		t.Fatalf("empty chat: %+v", rem)
+	}
+
 	// Without dev mode, "as ..." is just text from the real sender.
 	h.b.dev = false
 	h.say(me, nil, func(m *Message) { m.Text = "as marven: unpaid" })
 	if !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ marven") {
 		t.Fatal("impersonation worked with dev mode off")
+	}
+	sent := len(h.msg.sent)
+	h.say(me, nil, func(m *Message) { m.Text = "remind" })
+	if len(h.msg.sent) != sent {
+		t.Fatal("remind worked with dev mode off")
 	}
 }

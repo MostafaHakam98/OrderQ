@@ -54,14 +54,23 @@ type chat struct {
 }
 
 type message struct {
-	MessageID int64       `json:"message_id"`
-	From      *User       `json:"from"`
-	Chat      chat        `json:"chat"`
-	Text      string      `json:"text"`
-	Caption   string      `json:"caption"`
-	ReplyTo   *message    `json:"reply_to_message"`
-	Photo     []photoSize `json:"photo"`
-	Document  *document   `json:"document"`
+	MessageID       int64       `json:"message_id"`
+	From            *User       `json:"from"`
+	Chat            chat        `json:"chat"`
+	Text            string      `json:"text"`
+	Caption         string      `json:"caption"`
+	ReplyTo         *message    `json:"reply_to_message"`
+	Photo           []photoSize `json:"photo"`
+	Document        *document   `json:"document"`
+	Entities        []entity    `json:"entities"`
+	CaptionEntities []entity    `json:"caption_entities"`
+}
+
+// entity is a formatted part of a message. A "text_mention" carries the user
+// (people without a username); plain @username mentions are only in the text.
+type entity struct {
+	Type string `json:"type"`
+	User *User  `json:"user"`
 }
 
 type photoSize struct {
@@ -238,6 +247,11 @@ func (c *Client) dispatch(ctx context.Context, u update, h api.Handler) {
 			Text:        text,
 			Private:     m.Chat.Type == "private",
 			MentionsBot: c.me.Username != "" && strings.Contains(strings.ToLower(text), "@"+strings.ToLower(c.me.Username)),
+		}
+		for _, e := range append(m.Entities, m.CaptionEntities...) {
+			if e.Type == "text_mention" && e.User != nil && e.User.ID != c.me.ID {
+				out.Mentions = append(out.Mentions, member(e.User))
+			}
 		}
 		if n := len(m.Photo); n > 0 {
 			out.ImageID = m.Photo[n-1].FileID // the largest size

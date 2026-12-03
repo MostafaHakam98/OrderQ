@@ -19,10 +19,14 @@ import (
 
 // Reactions the bot uses. All exist in Telegram's reaction set.
 const (
-	ReactOK    = "👍" // understood and applied; also the "I paid" reaction on the split
-	ReactHuh   = "🤔" // not understood / not allowed / LLM unavailable: nothing changed
-	ReactLook  = "👀" // applied, but something needs attention
+	ReactOK   = "👍" // understood and applied; also the "I paid" reaction on the split
+	ReactHuh  = "🤔" // not understood / not allowed / LLM unavailable: nothing changed
+	ReactLook = "👀" // applied, but something needs attention
+	// Open orders are deleted retention after opening, closed ones that never
+	// get split closedFor after closing, settled ones settledFor after settling.
 	retention  = 7 * 24 * time.Hour
+	closedFor  = 24 * time.Hour
+	settledFor = 2 * 24 * time.Hour
 	maxReasons = 500
 )
 
@@ -62,6 +66,7 @@ type Service struct {
 	dev           bool
 	defaultCutoff time.Duration
 	orders        []*Order
+	requests      []*Request                   // Instapay requests still reminding
 	members       map[string]map[string]Member // chat -> account id -> member (memory only)
 	reasons       map[string]string            // chat/msg -> why the bot reacted 🤔
 	pending       map[string]*pendingChoice    // chat/question msg -> message waiting for "which order?"
@@ -106,6 +111,10 @@ func New(c Config) (*Service, error) {
 		b.orders = append(b.orders, o)
 	}
 	sort.Slice(b.orders, func(i, j int) bool { return b.orders[i].ID < b.orders[j].ID })
+	if err := b.loadRequests(); err != nil {
+		return nil, err
+	}
+	sort.Slice(b.requests, func(i, j int) bool { return b.requests[i].ID < b.requests[j].ID })
 	return b, nil
 }
 
@@ -132,6 +141,15 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 				return
 			}
 		}
+		// "remind" (or "as <name>: remind") sends this chat's payment and
+		// Instapay reminders now, without changing when the next ones go out.
+		if norm(m.Text) == "remind" {
+			orders := b.remindChat(ctx, m.ChatID)
+			if !b.remindRequestsNow(ctx, m.ChatID) && !orders {
+				b.send(ctx, m.ChatID, "Nobody owes anything here, so there's no reminder to send.")
+			}
+			return
+		}
 	}
 	b.remember(m.ChatID, m.From)
 
@@ -143,6 +161,9 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 		return
 	}
 	if b.answerChoice(ctx, m) {
+		return
+	}
+	if b.handleInstapay(ctx, m) {
 		return
 	}
 	if m.ImageID != "" {
@@ -362,7 +383,9 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 		return
 	}
 	if in.Intent == IntentOpenOrder && !m.MentionsBot && !m.ReplyToBot {
-		return // opening an order needs the bot to be mentioned
+		// Opening needs a mention, so chatter about food never opens an order.
+		b.fail(ctx, m, fmt.Sprintf("To start an order, mention me (\"@%s order from Lamada\") or send the list (\"Lamada order:\" and the items below it).", b.username))
+		return
 	}
 	if !in.Confident {
 		b.fail(ctx, m, "I wasn't sure what you meant, so I didn't change anything.")
@@ -546,6 +569,7 @@ func (b *Service) newOrder(m Message, restaurant string) *Order {
 
 func (b *Service) close(ctx context.Context, o *Order) {
 	o.Status = StatusClosed
+	o.ClosedAt = b.now()
 	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o, b.resolver(o.ChatID)))
 	if err != nil {
 		b.log.Error("send summary", "err", err)
@@ -728,6 +752,9 @@ func (b *Service) reaction(ctx context.Context, r Reaction) {
 		return
 	}
 	b.remember(r.ChatID, r.From)
+	if b.closeRequest(r) {
+		return
+	}
 	if r.Emoji != ReactOK {
 		return
 	}
@@ -776,7 +803,8 @@ func (b *Service) shareFor(o *Order, m Member) *Share {
 	return match
 }
 
-// Tick runs the timed jobs: auto-close, the daily reminder, and retention.
+// Tick runs the timed jobs: auto-close, the daily reminder, Instapay
+// reminders, and deleting settled or expired orders.
 // Call it every few seconds.
 func (b *Service) Tick(ctx context.Context) {
 	b.mu.Lock()
@@ -811,9 +839,20 @@ func (b *Service) Tick(ctx context.Context) {
 		b.nextReminder = b.pickReminder(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, b.loc))
 	}
 
+	b.remindRequests(ctx, now)
+
 	kept := b.orders[:0]
 	for _, o := range b.orders {
-		if now.Sub(o.CreatedAt) >= retention && !owes(o) {
+		// Start (or, after an undone payment, stop) the settled clock.
+		if s := settled(o); s == o.SettledAt.IsZero() {
+			if s {
+				o.SettledAt = now
+			} else {
+				o.SettledAt = time.Time{}
+			}
+			b.save(o)
+		}
+		if expired(o, now) {
 			if err := b.st.DeleteOrder(o.ID); err != nil {
 				b.log.Error("delete order", "err", err)
 				kept = append(kept, o)
@@ -823,6 +862,31 @@ func (b *Service) Tick(ctx context.Context) {
 		kept = append(kept, o)
 	}
 	b.orders = kept
+}
+
+// expired orders are deleted: settled ones settledFor after settling, closed
+// ones nobody split closedFor after closing (so test or abandoned orders stop
+// catching messages), open ones retention after opening.
+func expired(o *Order, now time.Time) bool {
+	switch {
+	case !o.SettledAt.IsZero():
+		return now.Sub(o.SettledAt) >= settledFor
+	case o.Status == StatusClosed:
+		closed := o.ClosedAt
+		if closed.IsZero() { // closed before ClosedAt existed
+			closed = o.CreatedAt
+		}
+		return now.Sub(closed) >= closedFor
+	case o.Status == StatusOpen:
+		return now.Sub(o.CreatedAt) >= retention
+	}
+	return false
+}
+
+// settled orders are done with: cancelled, or split and everyone has paid.
+// They are deleted settledFor after settling (see docs/data-retention.md).
+func settled(o *Order) bool {
+	return o.Status == StatusCancelled || (o.Status == StatusSplit && !owes(o))
 }
 
 func owes(o *Order) bool {
@@ -851,20 +915,31 @@ func (b *Service) pickReminder(after time.Time) time.Time {
 	}
 }
 
+// remind sends the daily payment reminder to every chat where someone owes.
 func (b *Service) remind(ctx context.Context) {
-	byChat := map[string][]*Order{}
-	var chats []string
+	seen := map[string]bool{}
 	for _, o := range b.orders {
-		if owes(o) {
-			if _, ok := byChat[o.ChatID]; !ok {
-				chats = append(chats, o.ChatID)
-			}
-			byChat[o.ChatID] = append(byChat[o.ChatID], o)
+		if owes(o) && !seen[o.ChatID] {
+			seen[o.ChatID] = true
+			b.remindChat(ctx, o.ChatID)
 		}
 	}
-	for _, chat := range chats {
-		b.send(ctx, chat, reminderText(byChat[chat], b.loc))
+}
+
+// remindChat sends one chat its payment reminder, listing every order there
+// that someone still owes on. It reports whether there was anything to send.
+func (b *Service) remindChat(ctx context.Context, chatID string) bool {
+	var owing []*Order
+	for _, o := range b.orders {
+		if o.ChatID == chatID && owes(o) {
+			owing = append(owing, o)
+		}
 	}
+	if len(owing) == 0 {
+		return false
+	}
+	b.send(ctx, chatID, reminderText(owing, b.loc))
+	return true
 }
 
 // --- helpers ---

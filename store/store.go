@@ -91,6 +91,44 @@ func (s *Store) LoadOrders() (map[int64][]byte, error) {
 	return out, rows.Err()
 }
 
+// SaveRequest inserts (id == 0) or updates an Instapay request and returns its id.
+func (s *Store) SaveRequest(id int64, chatID string, data []byte) (int64, error) {
+	if id == 0 {
+		res, err := s.db.Exec(`INSERT INTO requests(chat_id, data) VALUES(?, ?)`, chatID, string(data))
+		if err != nil {
+			return 0, err
+		}
+		return res.LastInsertId()
+	}
+	_, err := s.db.Exec(`UPDATE requests SET data = ? WHERE id = ?`, string(data), id)
+	return id, err
+}
+
+// DeleteRequest deletes an Instapay request.
+func (s *Store) DeleteRequest(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM requests WHERE id = ?`, id)
+	return err
+}
+
+// LoadRequests returns every stored Instapay request by id.
+func (s *Store) LoadRequests() (map[int64][]byte, error) {
+	rows, err := s.db.Query(`SELECT id, data FROM requests`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]byte{}
+	for rows.Next() {
+		var id int64
+		var data string
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		out[id] = []byte(data)
+	}
+	return out, rows.Err()
+}
+
 // Restaurants returns all known restaurant names.
 func (s *Store) Restaurants() ([]string, error) {
 	return s.strings(`SELECT name FROM restaurants ORDER BY name`)

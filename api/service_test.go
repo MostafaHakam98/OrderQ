@@ -437,8 +437,10 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 	}
 	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: ali, Emoji: ReactOK, Added: true})
 	h.b.Tick(context.Background())
+	h.now = h.now.Add(48 * time.Hour)
+	h.b.Tick(context.Background())
 	if len(h.b.orders) != 0 {
-		t.Fatal("paid order not deleted after a week")
+		t.Fatal("paid order not deleted 2 days after settling")
 	}
 	if stored, _ := h.st.LoadOrders(); len(stored) != 0 {
 		t.Fatal("order still in the database")
@@ -455,5 +457,65 @@ func TestOrdersSurviveRestart(t *testing.T) {
 	}
 	if len(b2.orders) != 1 || len(b2.orders[0].Lines) != 6 || b2.orders[0].ID == 0 {
 		t.Fatalf("reloaded: %+v", b2.orders)
+	}
+}
+
+func TestSettledOrdersKeptTwoDays(t *testing.T) {
+	h := newHarness(t)
+	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada", CloseInMinutes: 30}, mention)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	o := h.b.orders[0]
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, 20}}, Total: 30, Delivery: 10})
+	if o.Status != StatusSplit {
+		t.Fatal("not split")
+	}
+	pay := func(added bool) {
+		h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: ali, Emoji: ReactOK, Added: added})
+	}
+	tickAt := func(d time.Duration) {
+		h.now = h.now.Add(d)
+		h.b.Tick(context.Background())
+	}
+
+	// Paid, then the payment undone within the 2 days: the clock stops.
+	pay(true)
+	tickAt(0)
+	tickAt(47 * time.Hour)
+	if len(h.b.orders) != 1 {
+		t.Fatal("settled order deleted before 2 days")
+	}
+	pay(false)
+	tickAt(2 * time.Hour)
+	if len(h.b.orders) != 1 || !o.SettledAt.IsZero() {
+		t.Fatal("unpaid again but still counted as settled")
+	}
+
+	// Paid again: kept 2 days from now, then gone from memory and the database.
+	pay(true)
+	tickAt(0)
+	tickAt(47 * time.Hour)
+	if len(h.b.orders) != 1 {
+		t.Fatal("deleted before 2 days")
+	}
+	tickAt(time.Hour)
+	if len(h.b.orders) != 0 {
+		t.Fatal("settled order kept past 2 days")
+	}
+	if stored, _ := h.st.LoadOrders(); len(stored) != 0 {
+		t.Fatal("settled order still in the database")
+	}
+
+	// Cancelled orders: the same 2 days.
+	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Costa"}, mention)
+	h.say(islam, &Interpretation{Intent: IntentCancel, Confident: true})
+	tickAt(0)
+	tickAt(47 * time.Hour)
+	if len(h.b.orders) != 1 {
+		t.Fatal("cancelled order deleted before 2 days")
+	}
+	tickAt(time.Hour)
+	if stored, _ := h.st.LoadOrders(); len(h.b.orders) != 0 || len(stored) != 0 {
+		t.Fatal("cancelled order kept past 2 days")
 	}
 }

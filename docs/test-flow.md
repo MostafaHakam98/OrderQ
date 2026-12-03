@@ -145,6 +145,44 @@ as amged: unpaid
 
 After these, only marven shows ✓.
 
+**11. Payment reminder** → the bot posts the reminder now, instead of at its random daily
+time
+
+```
+remind
+```
+```
+Payment reminder
+Lamada (3 Dec): amged 187.18, islam 203.32, yasmina 111.82, david 284.08, Omar 111.82
+React 👍 on the split message after you pay.
+```
+
+marven isn't listed because they paid. People the bot has seen in the chat are shown as
+`@username`. This only covers this chat and doesn't move the daily reminder. With
+everyone paid, it answers "Nobody owes anything here". Only works with
+`DEV_IMPERSONATE=1`.
+
+**12. Instapay request** → the bot reacts 👍 to it. Send this as yourself (no `as …:`),
+because only the sender or the person being paid can close it, and reactions can't be
+impersonated.
+
+```
+Instapay 50 please 🍩
+```
+
+Reminders come every 3 hours between 10:00 and 22:00. To see one now:
+
+```
+remind
+```
+```
+Instapay reminder: 50.00 EGP to @you (asked 3 Dec).
+@you, react 👍 here once everyone has paid.
+```
+
+React 👍 on that reminder (or on your Instapay message): the request is closed, and
+`remind` no longer shows it.
+
 ## More
 
 For list headers, receipt photos and learning, see [test-flow-learning.md](test-flow-learning.md). For per-person options and an Arabic receipt, see [test-flow-baraka.md](test-flow-baraka.md).

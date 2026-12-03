@@ -60,6 +60,15 @@ func TestConvertMessages(t *testing.T) {
 		t.Fatalf("mention: %+v", m)
 	}
 
+	// Someone else mentioned: passed on by account id, the bot left out.
+	m, _ = c.convert(event("A5", &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text:        proto.String("Instapay @201222222222 @99999"),
+		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{"201222222222@s.whatsapp.net", "99999@lid"}},
+	}}))
+	if len(m.Mentions) != 1 || m.Mentions[0].ID != "201222222222@s.whatsapp.net" || !m.MentionsBot {
+		t.Fatalf("mentions: %+v", m)
+	}
+
 	// A photo with a caption.
 	m, _ = c.convert(event("A3", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("receipt"), Mimetype: proto.String("image/jpeg")}}))
 	if m.ImageID != "A3" || m.Text != "receipt" || c.images["A3"] == nil {

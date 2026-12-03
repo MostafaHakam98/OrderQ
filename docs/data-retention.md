@@ -1,0 +1,76 @@
+# Data retention
+
+The bot keeps as little as it can, for as short a time as it can. An order exists to
+collect what people want and who owes what. Two days after nobody owes anything, it is
+deleted.
+
+## Orders
+
+Each order is one row in the `orders` table: the whole order (items, names, prices,
+total, shares, who has paid) as JSON. The running bot also keeps a copy in memory.
+
+| Order state | Deleted |
+| --- | --- |
+| Split and everyone has paid | 2 days after the last payment |
+| Cancelled, by the initiator or because it closed with no items | 2 days after it was cancelled |
+| Closed, never split (abandoned or test orders) | 1 day after it was closed |
+| Still open (normally closes itself at its cutoff) | One week after it was opened |
+| Split and someone still owes | Never automatically. It stays, with a daily reminder, until everyone has paid |
+
+During those 2 days, removing a 👍 still marks that person unpaid again and stops the
+clock (it restarts when everyone has paid again). Prices, the total and the receipt can't
+be changed once the split is posted.
+
+The bot deletes an order from the database and from memory together. Nothing about a
+deleted order is kept, and the bot can't restore it. After deletion:
+
+- The split message stays in the chat, but the bot no longer tracks reactions to it.
+  Removing a 👍 no longer marks anyone unpaid.
+
+## Instapay requests
+
+Each request is one row in the `requests` table. It holds the chat, the message ID, who
+sent it, who gets paid, the amount, and the IDs of the reminders the bot posted. The
+message text isn't stored. The row is deleted as soon as the person being paid (or the
+sender) reacts 👍. A request nobody closes keeps reminding and is never deleted
+automatically.
+
+## Kept permanently
+
+These are needed for the bot to learn. They contain no amounts and no record of who
+ordered what.
+
+| Table | Contents |
+| --- | --- |
+| `restaurants` | Restaurant names |
+| `items` | Official item names per restaurant, taken from receipts and orders that got a total |
+| `aliases` | How the group writes an item ("cappuccino M") and the item it means |
+| `name_links` | Per chat: a name people write ("Marven") and the chat account it belongs to |
+
+## Never stored
+
+- **Chat messages.** The bot reads each message and keeps only what it changes in an
+  order.
+- **Receipt photos.** The bot downloads the photo, sends it to Gemini, and discards it. It
+  keeps only the prices and fees it read.
+- **Group members.** Display names and usernames are kept in memory while the bot runs,
+  and lost on restart.
+
+## Elsewhere
+
+- **Google Gemini** receives the messages the bot can't read without it, and receipt
+  photos. Google's API terms govern what Google keeps.
+- **WhatsApp login.** The WhatsApp session is kept in `WHATSAPP_DB`
+  (`/data/whatsapp.db`) until you unlink the device.
+- **Logs** record chat and message IDs, the intent the bot recognized, and errors. They
+  contain no message text or amounts, and are kept for as long as Docker keeps them.
+
+## Where this is in the code
+
+- `Service.Tick` (`api/service.go`) runs every 15 seconds. It stamps `SettledAt` when an
+  order becomes `settled` (and clears it if a payment is undone), then deletes orders
+  settled for `settledFor` (2 days), closed orders never split after `closedFor` (1 day),
+  and open orders after `retention` (7 days). See `expired`.
+- `Store.DeleteOrder` (`store/store.go`) removes the row.
+- `closeRequest` (`api/instapay.go`) deletes an Instapay request with `Store.DeleteRequest`
+  when it's closed.

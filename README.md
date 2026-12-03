@@ -78,7 +78,13 @@ them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then
 without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
 never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
-19:00 (Cairo). Orders are deleted a week after opening once everyone has paid.
+19:00 (Cairo). Orders are deleted 2 days after everyone has paid ([data retention](docs/data-retention.md)).
+
+**Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
+pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay
+@youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder every 3
+hours between 10:00 and 22:00 (Cairo) until the person being paid reacts 👍 to the request or a
+reminder. The sender can close it the same way.
 
 ## Check the LLM
 

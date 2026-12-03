@@ -16,7 +16,8 @@
 //	GEMINI_RETRIES          retries when Gemini is unavailable (default 3, i.e. 4 attempts; 0 = off)
 //	DB_PATH                 SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
-//	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali (never in real groups)
+//	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali, "remind" sends the
+//	                        payment reminder now (never in real groups)
 package main
 
 import (

@@ -42,7 +42,7 @@ func (l *Line) who() string {
 	parts := make([]string, len(l.Names))
 	for i, n := range l.Names {
 		parts[i] = n.Name
-		if n.Qty > 0 {
+		if n.Qty > 0 && (len(l.Names) > 1 || n.Qty != l.Qty) { // "Omar", not "Omar 1"
 			parts[i] = fmt.Sprintf("%s %d", n.Name, n.Qty)
 		}
 	}

@@ -6,6 +6,13 @@ CREATE TABLE IF NOT EXISTS orders (
     data       TEXT    NOT NULL
 );
 
+-- Temporary: an Instapay request reminding a group to pay someone. Deleted when closed.
+CREATE TABLE IF NOT EXISTS requests (
+    id      INTEGER PRIMARY KEY,
+    chat_id TEXT    NOT NULL,
+    data    TEXT    NOT NULL
+);
+
 -- Permanent.
 CREATE TABLE IF NOT EXISTS restaurants (
     key  TEXT PRIMARY KEY,

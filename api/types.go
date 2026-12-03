@@ -56,6 +56,8 @@ type Order struct {
 	Status        string    `json:"status"`
 	ClosesAt      time.Time `json:"closes_at,omitzero"`
 	CreatedAt     time.Time `json:"created_at"`
+	ClosedAt      time.Time `json:"closed_at,omitzero"`
+	SettledAt     time.Time `json:"settled_at,omitzero"` // when it became settled; zero while not
 	Lines         []*Line   `json:"lines"`
 	Edits         []string  `json:"edits,omitempty"`
 	Prices        PriceMap  `json:"prices,omitempty"` // norm(item) -> exact unit price in piasters
@@ -87,8 +89,11 @@ type Message struct {
 	ReplyToMsgID string
 	ReplyToBot   bool
 	MentionsBot  bool
-	Private      bool
-	ImageID      string // a photo attached to the message (fetched only if needed)
+	// Mentions lists people the platform says were mentioned (not the bot).
+	// Telegram @usernames are only in Text; the api reads those itself.
+	Mentions []Member
+	Private  bool
+	ImageID  string // a photo attached to the message (fetched only if needed)
 }
 
 // Reaction is a reaction added to or removed from a message.
@@ -123,6 +128,9 @@ type Store interface {
 	SaveOrder(id int64, chatID string, created time.Time, data []byte) (int64, error)
 	DeleteOrder(id int64) error
 	LoadOrders() (map[int64][]byte, error)
+	SaveRequest(id int64, chatID string, data []byte) (int64, error)
+	DeleteRequest(id int64) error
+	LoadRequests() (map[int64][]byte, error)
 	Restaurants() ([]string, error)
 	Items(restaurant string) ([]string, error)
 	Aliases(restaurant string) (map[string]string, error)

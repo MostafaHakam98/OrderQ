@@ -227,6 +227,8 @@ func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
 		for _, j := range info.GetMentionedJID() {
 			if isSelf(j) {
 				out.MentionsBot = true
+			} else if jid, err := types.ParseJID(j); err == nil {
+				out.Mentions = append(out.Mentions, api.Member{ID: jid.ToNonAD().String()})
 			}
 		}
 	}

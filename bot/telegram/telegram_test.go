@@ -58,7 +58,7 @@ func TestRunAndSend(t *testing.T) {
 			}
 			w.Write([]byte(`{"ok":true,"result":[
 				{"update_id":1,"message":{"message_id":10,"from":{"id":5,"first_name":"Marven","last_name":"Fawzy","username":"marv"},
-					"chat":{"id":-100,"type":"supergroup"},"text":"@orderbot order from Lamada","photo":[{"file_id":"small"},{"file_id":"big"}],
+					"chat":{"id":-100,"type":"supergroup"},"text":"@orderbot order from Lamada","entities":[{"type":"mention","offset":0,"length":9},{"type":"text_mention","offset":10,"length":5,"user":{"id":6,"first_name":"Youssef","last_name":"Ouf"}}],"photo":[{"file_id":"small"},{"file_id":"big"}],
 					"reply_to_message":{"message_id":7,"from":{"id":99,"is_bot":true,"first_name":"Order"},"chat":{"id":-100,"type":"supergroup"}}}},
 				{"update_id":2,"message_reaction":{"chat":{"id":-100,"type":"supergroup"},"message_id":12,"user":{"id":5,"first_name":"Marven"},
 					"old_reaction":[{"type":"emoji","emoji":"🔥"}],"new_reaction":[{"type":"emoji","emoji":"👍"}]}}
@@ -105,7 +105,8 @@ func TestRunAndSend(t *testing.T) {
 	}
 	m := rec.messages[0]
 	if m.ChatID != "-100" || m.MsgID != "10" || !m.MentionsBot || !m.ReplyToBot || m.ReplyToMsgID != "7" ||
-		m.From.Name != "Marven Fawzy" || m.From.Username != "marv" || m.Private || m.ImageID != "big" {
+		m.From.Name != "Marven Fawzy" || m.From.Username != "marv" || m.Private || m.ImageID != "big" ||
+		len(m.Mentions) != 1 || m.Mentions[0].ID != "6" || m.Mentions[0].Name != "Youssef Ouf" {
 		t.Fatalf("message: %+v", m)
 	}
 	added, removed := 0, 0
