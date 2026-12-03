@@ -7,14 +7,17 @@
 //	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
 //	GEMINI_THINKING Gemini 3 thinking level: minimal (default), low, medium, high, or off
 //	DB_PATH         SQLite file (default /data/orderbot.db)
+//	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
 //	DEV_IMPERSONATE 1 = testing: "as ali: ..." acts as Ali (never in real groups)
 package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 	_ "time/tzdata" // Africa/Cairo without OS time zone files
@@ -61,14 +64,23 @@ func run(log *slog.Logger) error {
 	gem := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
 
 	dev := os.Getenv("DEV_IMPERSONATE") == "1"
-	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log, DevImpersonate: dev})
+	cutoff := 30 * time.Minute
+	if v := os.Getenv("DEFAULT_CUTOFF_MINUTES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("DEFAULT_CUTOFF_MINUTES must be a positive number of minutes, got %q", v)
+		}
+		cutoff = time.Duration(n) * time.Minute
+	}
+	b, err := bot.New(bot.Config{Messenger: tg, LLM: gem, Store: st, BotUsername: me.Username, Log: log,
+		DevImpersonate: dev, DefaultCutoff: cutoff})
 	if err != nil {
 		return err
 	}
 	if dev {
 		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
 	}
-	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "db", dbPath)
+	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "default_cutoff", cutoff, "db", dbPath)
 
 	go func() {
 		t := time.NewTicker(15 * time.Second)

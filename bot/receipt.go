@@ -55,7 +55,6 @@ func (b *Bot) handleImage(ctx context.Context, m Message) {
 		return
 	}
 	if o.Status == StatusOpen {
-		b.recordOpenTime(o)
 		o.Status = StatusClosed
 	}
 	o.Prices = prices

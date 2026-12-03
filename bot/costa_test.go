@@ -201,21 +201,45 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	}
 }
 
-func TestStaleOrdersClose(t *testing.T) {
+func TestDefaultCutoff(t *testing.T) {
 	h := newHarness(t)
+	h.llm.fn = fakeListReader
+	// Opened by mention without a time: closes 30 minutes later by default.
 	h.open(islam)
 	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
-	h.now = h.now.Add(2*time.Hour + 59*time.Minute)
+	// A header without a cutoff, for another restaurant, 10 minutes later.
+	h.now = h.now.Add(10 * time.Minute)
+	h.say(omar, nil, func(m *Message) { m.Text = "Koshary order:\n- 1x koshary kebir (omar)" })
+	lamada, koshary := h.b.orders[0], h.b.orders[1]
+
+	h.now = h.now.Add(19*time.Minute + 59*time.Second)
 	h.b.Tick(context.Background())
-	if h.b.orders[0].Status != StatusOpen {
-		t.Fatal("closed before 3 hours")
+	if lamada.Status != StatusOpen {
+		t.Fatal("closed before 30 minutes")
+	}
+	h.now = h.now.Add(time.Second)
+	h.b.Tick(context.Background())
+	if lamada.Status != StatusClosed || koshary.Status != StatusOpen {
+		t.Fatalf("at 30 min: lamada %s, koshary %s", lamada.Status, koshary.Status)
+	}
+	h.now = h.now.Add(10 * time.Minute)
+	h.b.Tick(context.Background())
+	if koshary.Status != StatusClosed {
+		t.Fatal("header order without cutoff didn't close after 30 minutes")
+	}
+
+	// The default is configurable, and an empty order is cancelled instead.
+	h.b.defaultCutoff = 45 * time.Minute
+	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Costa"}, mention)
+	costa := h.b.orders[2]
+	h.now = h.now.Add(44 * time.Minute)
+	h.b.Tick(context.Background())
+	if costa.Status != StatusOpen {
+		t.Fatal("ignored the configured default")
 	}
 	h.now = h.now.Add(time.Minute)
 	h.b.Tick(context.Background())
-	if h.b.orders[0].Status != StatusClosed {
-		t.Fatal("stale order not closed")
-	}
-	if _, ok := h.st.TypicalOpenMinutes("Lamada"); ok {
-		t.Fatal("a stale close was learned as a usual open time")
+	if costa.Status != StatusCancelled {
+		t.Fatalf("empty order: %s", costa.Status)
 	}
 }

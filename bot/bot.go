@@ -40,6 +40,9 @@ type Config struct {
 	// "as ali: add 1 pepsi" is handled as if Ali sent "add 1 pepsi", and
 	// "as ali: paid" / "as ali: unpaid" act like Ali's 👍 on the latest split.
 	DevImpersonate bool
+	// DefaultCutoff closes orders that were opened without a cutoff time
+	// (default 30 minutes after opening).
+	DefaultCutoff time.Duration
 }
 
 var impersonation = regexp.MustCompile(`(?is)^\s*as\s+([^:\n]{1,40}):\s*(.*)$`)
@@ -56,17 +59,18 @@ type Bot struct {
 	rnd      *rand.Rand
 	log      *slog.Logger
 
-	dev          bool
-	orders       []*Order
-	members      map[string]map[string]Member // chat -> account id -> member (memory only)
-	reasons      map[string]string            // chat/msg -> why the bot reacted 🤔
-	nextReminder time.Time
+	dev           bool
+	defaultCutoff time.Duration
+	orders        []*Order
+	members       map[string]map[string]Member // chat -> account id -> member (memory only)
+	reasons       map[string]string            // chat/msg -> why the bot reacted 🤔
+	nextReminder  time.Time
 }
 
 // New creates a bot and loads stored orders.
 func New(c Config) (*Bot, error) {
 	b := &Bot{msg: c.Messenger, llm: c.LLM, st: c.Store, username: c.BotUsername, loc: c.Location,
-		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate,
+		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate, defaultCutoff: c.DefaultCutoff,
 		members: map[string]map[string]Member{}, reasons: map[string]string{}}
 	if b.loc == nil {
 		loc, err := time.LoadLocation("Africa/Cairo")
@@ -77,6 +81,9 @@ func New(c Config) (*Bot, error) {
 	}
 	if b.now == nil {
 		b.now = time.Now
+	}
+	if b.defaultCutoff <= 0 {
+		b.defaultCutoff = 30 * time.Minute
 	}
 	if b.rnd == nil {
 		b.rnd = rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
@@ -515,22 +522,7 @@ func (b *Bot) newOrder(m Message, restaurant string) *Order {
 	return o
 }
 
-// recordOpenTime teaches how long this restaurant's orders usually stay open.
-func (b *Bot) recordOpenTime(o *Order) {
-	if mins := b.now().Sub(o.CreatedAt).Minutes(); mins > 0 {
-		if err := b.st.RecordOpenTime(o.Restaurant, mins); err != nil {
-			b.log.Error("record open time", "err", err)
-		}
-	}
-}
-
 func (b *Bot) close(ctx context.Context, o *Order) {
-	b.recordOpenTime(o)
-	b.closeQuietly(ctx, o)
-}
-
-// closeQuietly closes without learning the open time (used for stale orders).
-func (b *Bot) closeQuietly(ctx context.Context, o *Order) {
 	o.Status = StatusClosed
 	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o, b.resolver(o.ChatID)))
 	if err != nil {
@@ -762,15 +754,6 @@ func (b *Bot) shareFor(o *Order, m Member) *Share {
 	return match
 }
 
-// staleAfter is how long an order without a cutoff may stay open: twice the
-// restaurant's usual open time (at least 30 minutes), or 3 hours if unknown.
-func (b *Bot) staleAfter(restaurant string) time.Duration {
-	if mins, ok := b.st.TypicalOpenMinutes(restaurant); ok {
-		return max(time.Duration(2*mins*float64(time.Minute)), 30*time.Minute)
-	}
-	return 3 * time.Hour
-}
-
 // Tick runs the timed jobs: auto-close, the daily reminder, and retention.
 // Call it every few seconds.
 func (b *Bot) Tick(ctx context.Context) {
@@ -782,11 +765,11 @@ func (b *Bot) Tick(ctx context.Context) {
 		if o.Status != StatusOpen {
 			continue
 		}
-		due, stale := !o.ClosesAt.IsZero() && !now.Before(o.ClosesAt), false
-		if o.ClosesAt.IsZero() {
-			stale = now.Sub(o.CreatedAt) >= b.staleAfter(o.Restaurant)
+		closesAt := o.ClosesAt
+		if closesAt.IsZero() { // no cutoff given: the configured default
+			closesAt = o.CreatedAt.Add(b.defaultCutoff)
 		}
-		if !due && !stale {
+		if now.Before(closesAt) {
 			continue
 		}
 		if len(o.Lines) == 0 {
@@ -794,11 +777,7 @@ func (b *Bot) Tick(ctx context.Context) {
 			b.save(o)
 			continue
 		}
-		if stale {
-			b.closeQuietly(ctx, o)
-		} else {
-			b.close(ctx, o)
-		}
+		b.close(ctx, o)
 	}
 
 	if b.nextReminder.IsZero() {

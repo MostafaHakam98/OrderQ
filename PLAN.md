@@ -20,7 +20,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Commands | **None.** No prefix; the bot works out intent from plain language |
 | What reaches Gemini | Messages that mention or reply to the bot; unknown lines of a list; free text while an order is open or waiting for prices **only if it looks like an order** (a number, an order word like add/remove/zawed/shil, or a word from a known item); and one call per receipt photo. Plain chatter is never sent. Payment is a reaction (no LLM) |
 | Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
-| Auto-close | At the cutoff in the list header (or a time given when opening). Orders without a cutoff are closed when stale: after twice the restaurant's usual open time (learned from past orders; at least 30 min), or 3 h when unknown. Empty orders are cancelled instead |
+| Auto-close | At the cutoff in the list header (or a time given when opening). Orders opened without a cutoff close after a **configured default** (`DEFAULT_CUTOFF_MINUTES`, default 30 min); nothing is learned. Empty orders are cancelled instead |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
 | Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too |
 | Order input | Both reposted full lists and free-text orders from each person |
@@ -39,7 +39,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Bot noise | React instead of sending messages wherever possible |
 | LLM error / quota exhausted | React 🤔; the sender resends later. Nothing is queued |
 | Retention | Order data deleted 1 week after the order was opened, **except** orders where someone still owes: those stay (and get reminders) until everyone has paid |
-| Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), each restaurant's usual open time, name↔account links |
+| Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), name↔account links |
 | Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
 
 ---

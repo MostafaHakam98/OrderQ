@@ -123,8 +123,6 @@ type Store interface {
 	Learn(restaurant string, items []string, aliases map[string]string) error
 	LinkName(chatID, name, accountID string) error
 	NameLinks(chatID string) (map[string]string, error)
-	RecordOpenTime(restaurant string, minutes float64) error
-	TypicalOpenMinutes(restaurant string) (float64, bool)
 }
 
 // ImageFetcher is optional for a Messenger: it downloads a photo by id.
