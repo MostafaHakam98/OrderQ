@@ -60,12 +60,23 @@ type chat struct {
 }
 
 type message struct {
-	MessageID int64    `json:"message_id"`
-	From      *User    `json:"from"`
-	Chat      chat     `json:"chat"`
-	Text      string   `json:"text"`
-	Caption   string   `json:"caption"`
-	ReplyTo   *message `json:"reply_to_message"`
+	MessageID int64       `json:"message_id"`
+	From      *User       `json:"from"`
+	Chat      chat        `json:"chat"`
+	Text      string      `json:"text"`
+	Caption   string      `json:"caption"`
+	ReplyTo   *message    `json:"reply_to_message"`
+	Photo     []photoSize `json:"photo"`
+	Document  *document   `json:"document"`
+}
+
+type photoSize struct {
+	FileID string `json:"file_id"`
+}
+
+type document struct {
+	FileID   string `json:"file_id"`
+	MimeType string `json:"mime_type"`
 }
 
 type reactionType struct {
@@ -156,6 +167,33 @@ func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 		"reaction": []reactionType{{Type: "emoji", Emoji: emoji}}}, nil)
 }
 
+// FetchImage downloads a photo (up to 10 MB) by its file id.
+func (c *Client) FetchImage(ctx context.Context, fileID string) ([]byte, string, error) {
+	var f struct {
+		FilePath string `json:"file_path"`
+	}
+	if err := c.call(ctx, "getFile", map[string]any{"file_id": fileID}, &f); err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/file/bot%s/%s", c.base, c.token, f.FilePath), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, "", errors.New(strings.ReplaceAll(err.Error(), c.token, "<token>"))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("telegram file download: HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	return data, http.DetectContentType(data), nil
+}
+
 // Typing shows "typing…" in the chat for about 5 seconds.
 func (c *Client) Typing(ctx context.Context, chatID string) error {
 	return c.call(ctx, "sendChatAction", map[string]any{"chat_id": chatID, "action": "typing"}, nil)
@@ -200,6 +238,11 @@ func (c *Client) dispatch(ctx context.Context, u update, h Handler) {
 			Text:        text,
 			Private:     m.Chat.Type == "private",
 			MentionsBot: c.me.Username != "" && strings.Contains(strings.ToLower(text), "@"+strings.ToLower(c.me.Username)),
+		}
+		if n := len(m.Photo); n > 0 {
+			out.ImageID = m.Photo[n-1].FileID // the largest size
+		} else if m.Document != nil && strings.HasPrefix(m.Document.MimeType, "image/") {
+			out.ImageID = m.Document.FileID
 		}
 		if m.ReplyTo != nil {
 			out.ReplyToMsgID = strconv.FormatInt(m.ReplyTo.MessageID, 10)

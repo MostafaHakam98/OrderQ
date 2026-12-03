@@ -58,13 +58,17 @@ func TestRunAndSend(t *testing.T) {
 			}
 			w.Write([]byte(`{"ok":true,"result":[
 				{"update_id":1,"message":{"message_id":10,"from":{"id":5,"first_name":"Marven","last_name":"Fawzy","username":"marv"},
-					"chat":{"id":-100,"type":"supergroup"},"text":"@orderbot order from Lamada",
+					"chat":{"id":-100,"type":"supergroup"},"text":"@orderbot order from Lamada","photo":[{"file_id":"small"},{"file_id":"big"}],
 					"reply_to_message":{"message_id":7,"from":{"id":99,"is_bot":true,"first_name":"Order"},"chat":{"id":-100,"type":"supergroup"}}}},
 				{"update_id":2,"message_reaction":{"chat":{"id":-100,"type":"supergroup"},"message_id":12,"user":{"id":5,"first_name":"Marven"},
 					"old_reaction":[{"type":"emoji","emoji":"🔥"}],"new_reaction":[{"type":"emoji","emoji":"👍"}]}}
 			]}`))
 		case "sendMessage":
 			w.Write([]byte(`{"ok":true,"result":{"message_id":55,"chat":{"id":-100,"type":"supergroup"}}}`))
+		case "getFile":
+			w.Write([]byte(`{"ok":true,"result":{"file_id":"F1","file_path":"photos/f1.jpg"}}`))
+		case "f1.jpg":
+			w.Write([]byte("\xff\xd8\xff\xe0jpegdata"))
 		case "editMessageText":
 			w.Write([]byte(`{"ok":false,"description":"Bad Request: message is not modified"}`))
 		default:
@@ -101,7 +105,7 @@ func TestRunAndSend(t *testing.T) {
 	}
 	m := rec.messages[0]
 	if m.ChatID != "-100" || m.MsgID != "10" || !m.MentionsBot || !m.ReplyToBot || m.ReplyToMsgID != "7" ||
-		m.From.Name != "Marven Fawzy" || m.From.Username != "marv" || m.Private {
+		m.From.Name != "Marven Fawzy" || m.From.Username != "marv" || m.Private || m.ImageID != "big" {
 		t.Fatalf("message: %+v", m)
 	}
 	added, removed := 0, 0
@@ -132,6 +136,10 @@ func TestRunAndSend(t *testing.T) {
 	}
 	if err := c.React(context.Background(), "-100", "10", "👍"); err != nil {
 		t.Fatal(err)
+	}
+	data, mime, err := c.FetchImage(context.Background(), "F1")
+	if err != nil || mime != "image/jpeg" || len(data) == 0 {
+		t.Fatalf("fetch: %v %q %d", err, mime, len(data))
 	}
 }
 

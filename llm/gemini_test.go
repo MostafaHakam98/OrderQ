@@ -61,3 +61,26 @@ func TestInterpretAPIError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestReadReceipt(t *testing.T) {
+	var got request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		json.Unmarshal(body, &got)
+		w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"is_receipt\":true,\"items\":[{\"name\":\"Classic Corto\",\"options\":\"Full Cream Milk, Regular\",\"qty\":1,\"line_price\":70}],\"subtotal\":70,\"fees\":[{\"label\":\"Rider tip\",\"kind\":\"tip\",\"amount\":10}],\"total\":80,\"matches\":[{\"order_line\":1,\"receipt_item\":1,\"qty\":1,\"same_item\":true}]}"}]}}]}`))
+	}))
+	defer srv.Close()
+	g := New("k", "m1", "")
+	g.BaseURL = srv.URL
+	r, err := g.ReadReceipt(context.Background(), bot.ReceiptContext{Restaurant: "Costa"}, []byte("img"), "image/png")
+	if err != nil || !r.IsReceipt || r.Items[0].Official() != "Classic Corto (Full Cream Milk, Regular)" || r.Fees[0].Kind != "tip" {
+		t.Fatalf("got %+v %v", r, err)
+	}
+	p := got.Contents[0].Parts[0]
+	if p.InlineData == nil || p.InlineData.MimeType != "image/png" || p.InlineData.Data != "aW1n" {
+		t.Fatalf("image not sent: %+v", p)
+	}
+	if got.GenerationConfig.ThinkingConfig.ThinkingLevel != "low" {
+		t.Fatal("receipts should think at least low")
+	}
+}

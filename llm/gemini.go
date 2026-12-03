@@ -4,6 +4,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ const systemPrompt = `You read one message from a group chat where friends order
 The input JSON has: bot_username (the bot's @name), message (the text), reply_to_order (set if the message replies to an order), known_restaurants, and orders (the active orders in this group: ref = restaurant name, status "open" = collecting items or "closed" = waiting for prices, lines = current numbered lines, known_items and aliases for that restaurant).
 
 Pick exactly one intent:
-- open_order: someone asks the bot to start a group order from a restaurant ("@bot order from Lamada", "@bot yalla nottlob men Lamada"). Set restaurant (use the exact spelling from known_restaurants if it is the same place) and close_in_minutes if a time is given ("30 min", "nos sa3a" = 30, "till 2pm" -> minutes from now is unknown, so leave 0).
+- open_order: someone asks the bot to start a group order from a restaurant ("@bot order from Lamada", "@bot yalla nottlob men Lamada"). Set restaurant (use the exact spelling from known_restaurants if it is the same place). If a duration is given ("30 min", "nos sa3a" = 30) set close_in_minutes; if a clock time is given ("cutoff 9:20", "till 2pm") set cutoff as "H:MM" (24-hour if you can tell, e.g. "14:00").
 - order_list: the message is a whole order list, usually a header like "Lamada order:" followed by item lines. Return EVERY line of the list in lines.
 - order_changes: the sender adds, removes, or changes items in free text ("add 1 pepsi for me", "zawed 2 batates", "remove my fries", "make mine 2"). Return ops: op "add" (qty to add), "remove" (qty to remove, 0 = all), or "set_qty" (new qty).
 - close: the person who started the order says it is complete / they are ordering now ("close it", "khalas", "I'm ordering").
@@ -84,7 +85,7 @@ func schema() map[string]any {
 	names := map[string]any{"type": "ARRAY", "items": nameQtySchema()}
 	// Every field is required: Gemini tends to leave out optional fields
 	// (it returned no "lines" for a full list). Unused fields come back empty.
-	order := []string{"intent", "confident", "order_ref", "restaurant", "close_in_minutes", "lines", "ops",
+	order := []string{"intent", "confident", "order_ref", "restaurant", "close_in_minutes", "cutoff", "lines", "ops",
 		"prices", "total", "delivery", "rename_line", "rename_to", "merge_from", "merge_into", "identity"}
 	return map[string]any{
 		"type":             "OBJECT",
@@ -96,6 +97,7 @@ func schema() map[string]any {
 			"order_ref":        str,
 			"restaurant":       str,
 			"close_in_minutes": integer,
+			"cutoff":           str,
 			"lines": map[string]any{"type": "ARRAY", "items": map[string]any{"type": "OBJECT",
 				"properties": map[string]any{"item": str, "qty": integer, "names": names},
 				"required":   []string{"item", "qty", "names"}}},
@@ -133,8 +135,14 @@ type content struct {
 }
 
 type part struct {
-	Text    string `json:"text"`
-	Thought bool   `json:"thought,omitempty"`
+	Text       string      `json:"text,omitempty"`
+	Thought    bool        `json:"thought,omitempty"`
+	InlineData *inlineData `json:"inlineData,omitempty"`
+}
+
+type inlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
 }
 
 type generationConfig struct {
@@ -169,49 +177,74 @@ func (g *Gemini) Interpret(ctx context.Context, c bot.Context) (bot.Interpretati
 	if err != nil {
 		return out, err
 	}
-	gc := generationConfig{ResponseMimeType: "application/json", ResponseSchema: schema()}
-	if g.Thinking != "" && g.Thinking != "off" {
-		gc.ThinkingConfig = &thinkingConfig{ThinkingLevel: g.Thinking}
+	err = g.generate(ctx, g.Thinking, systemPrompt, []part{{Text: string(input)}}, schema(), &out)
+	return out, err
+}
+
+// ReadReceipt reads a receipt photo and matches it to the order lines.
+// Matching needs more care than parsing, so it thinks at least "low".
+func (g *Gemini) ReadReceipt(ctx context.Context, c bot.ReceiptContext, image []byte, mime string) (bot.Receipt, error) {
+	var out bot.Receipt
+	input, err := json.Marshal(c)
+	if err != nil {
+		return out, err
+	}
+	thinking := g.Thinking
+	if thinking == "minimal" {
+		thinking = "low"
+	}
+	parts := []part{
+		{InlineData: &inlineData{MimeType: mime, Data: base64.StdEncoding.EncodeToString(image)}},
+		{Text: string(input)},
+	}
+	err = g.generate(ctx, thinking, receiptPrompt, parts, receiptSchema(), &out)
+	return out, err
+}
+
+func (g *Gemini) generate(ctx context.Context, thinking, system string, parts []part, schema map[string]any, out any) error {
+	gc := generationConfig{ResponseMimeType: "application/json", ResponseSchema: schema}
+	if thinking != "" && thinking != "off" {
+		gc.ThinkingConfig = &thinkingConfig{ThinkingLevel: thinking}
 	}
 	body, err := json.Marshal(request{
-		SystemInstruction: content{Parts: []part{{Text: systemPrompt}}},
-		Contents:          []content{{Role: "user", Parts: []part{{Text: string(input)}}}},
+		SystemInstruction: content{Parts: []part{{Text: system}}},
+		Contents:          []content{{Role: "user", Parts: parts}},
 		GenerationConfig:  gc,
 	})
 	if err != nil {
-		return out, err
+		return err
 	}
 	url := fmt.Sprintf("%s/v1beta/models/%s:generateContent", strings.TrimRight(g.BaseURL, "/"), g.Model)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return out, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", g.Key)
 	resp, err := g.HTTP.Do(req)
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return out, err
+		return err
 	}
 	var r response
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return out, fmt.Errorf("gemini: HTTP %d: unreadable response", resp.StatusCode)
+		return fmt.Errorf("gemini: HTTP %d: unreadable response", resp.StatusCode)
 	}
 	if r.Error != nil {
-		return out, fmt.Errorf("gemini: %d %s: %s", r.Error.Code, r.Error.Status, r.Error.Message)
+		return fmt.Errorf("gemini: %d %s: %s", r.Error.Code, r.Error.Status, r.Error.Message)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return out, fmt.Errorf("gemini: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("gemini: HTTP %d", resp.StatusCode)
 	}
 	if r.PromptFeedback != nil && r.PromptFeedback.BlockReason != "" {
-		return out, fmt.Errorf("gemini: blocked: %s", r.PromptFeedback.BlockReason)
+		return fmt.Errorf("gemini: blocked: %s", r.PromptFeedback.BlockReason)
 	}
 	if len(r.Candidates) == 0 {
-		return out, fmt.Errorf("gemini: no answer")
+		return fmt.Errorf("gemini: no answer")
 	}
 	var text strings.Builder
 	for _, p := range r.Candidates[0].Content.Parts {
@@ -219,8 +252,52 @@ func (g *Gemini) Interpret(ctx context.Context, c bot.Context) (bot.Interpretati
 			text.WriteString(p.Text)
 		}
 	}
-	if err := json.Unmarshal([]byte(text.String()), &out); err != nil {
-		return out, fmt.Errorf("gemini: bad JSON (finish %s): %w", r.Candidates[0].FinishReason, err)
+	if err := json.Unmarshal([]byte(text.String()), out); err != nil {
+		return fmt.Errorf("gemini: bad JSON (finish %s): %w", r.Candidates[0].FinishReason, err)
 	}
-	return out, nil
+	return nil
+}
+
+const receiptPrompt = `You get a photo of a food delivery receipt or order summary (any app or language), and the group order it belongs to (order_lines: numbered lines with item text as people wrote it, qty, and names).
+
+First decide is_receipt: true only if the photo is an order receipt / order summary with item prices. Otherwise return is_receipt=false and nothing else.
+
+Read the receipt:
+- items: every item line in order. name = the item name ("Cappuccino"); options = the smaller text under or next to it, as written ("Massimo, Skimmed Milk, Regular"), or "" if none; qty; line_price = the price shown for that line (for all its units).
+- fees: every non-item amount that changes the total: delivery fee (kind "delivery"), rider/driver tip (kind "tip"), service fee (kind "service"), tax/VAT (kind "tax"), discounts, vouchers or promos (kind "discount", amount NEGATIVE), anything else (kind "other").
+- subtotal and total as printed.
+
+Match the order to the receipt (matches): for each order line, which receipt item(s) its units became, and how many units each (qty).
+- Use sizes and options: in coffee orders "M" or "medium" is Medio, "L"/"large" is Massimo, "S"/"small" is Primo; when no milk is named the receipt usually shows the default (e.g. Full Cream Milk).
+- One order line can be split over several receipt lines (2x + 1x of the same item), and one receipt line can cover several order lines.
+- Every order unit must be matched exactly once and every receipt unit used exactly once, so the quantities add up on both sides.
+- same_item = true when the receipt item is what was ordered (allowing shortened names, size letters, default options). same_item = false when it is clearly a different product (a substitution), which you can only match by elimination.
+- Order line numbers and receipt item numbers both start at 1.
+
+Amounts are plain numbers (EGP), e.g. 230 or 25.99.`
+
+func receiptSchema() map[string]any {
+	str := map[string]any{"type": "STRING"}
+	integer := map[string]any{"type": "INTEGER"}
+	number := map[string]any{"type": "NUMBER"}
+	obj := func(props map[string]any, order ...string) map[string]any {
+		return map[string]any{"type": "OBJECT", "properties": props, "required": order, "propertyOrdering": order}
+	}
+	order := []string{"is_receipt", "items", "subtotal", "fees", "total", "matches"}
+	return obj(map[string]any{
+		"is_receipt": map[string]any{"type": "BOOLEAN"},
+		"items": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
+			"name": str, "options": str, "qty": integer, "line_price": number,
+		}, "name", "options", "qty", "line_price")},
+		"subtotal": number,
+		"fees": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
+			"label":  str,
+			"kind":   map[string]any{"type": "STRING", "enum": []string{"delivery", "tip", "service", "tax", "discount", "other"}},
+			"amount": number,
+		}, "label", "kind", "amount")},
+		"total": number,
+		"matches": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
+			"order_line": integer, "receipt_item": integer, "qty": integer, "same_item": map[string]any{"type": "BOOLEAN"},
+		}, "order_line", "receipt_item", "qty", "same_item")},
+	}, order...)
 }
