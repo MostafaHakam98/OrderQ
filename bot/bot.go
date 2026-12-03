@@ -634,10 +634,24 @@ func (b *Bot) byReply(m Message, orders []*Order) *Order {
 }
 
 // route picks the order a message is about: the order replied to, else the
-// one the LLM named, else the only active one.
+// one the LLM named, else the only active order the intent fits (items and
+// "close" fit open orders, prices and totals fit closed ones).
 func (b *Bot) route(m Message, in Interpretation, active []*Order) *Order {
 	if o := b.byReply(m, active); o != nil {
 		return o
+	}
+	fits := map[string]string{IntentOrderList: StatusOpen, IntentOrderChanges: StatusOpen, IntentClose: StatusOpen,
+		IntentSetPrices: StatusClosed, IntentSetTotal: StatusClosed}
+	if status, ok := fits[in.Intent]; ok {
+		var filtered []*Order
+		for _, o := range active {
+			if o.Status == status {
+				filtered = append(filtered, o)
+			}
+		}
+		if len(filtered) > 0 {
+			active = filtered
+		}
 	}
 	if ref := norm(in.OrderRef); ref != "" {
 		var match *Order

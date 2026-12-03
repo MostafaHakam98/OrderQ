@@ -347,6 +347,24 @@ func TestRoutingWithTwoOrders(t *testing.T) {
 	}
 }
 
+func TestRoutingByStatus(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	h.open(ali) // a second order, still open
+
+	// Items go to the only open order, the total to the only closed one, no reply needed.
+	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "fries"}}})
+	if len(h.b.orders[1].Lines) != 1 {
+		t.Fatal("items didn't go to the open order")
+	}
+	id := h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, 20}}, Total: 20})
+	if h.msg.reactions[id] != ReactOK || h.b.orders[0].Status != StatusSplit {
+		t.Fatal("total didn't go to the closed order")
+	}
+}
+
 func TestUnsureDoesNothing(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
