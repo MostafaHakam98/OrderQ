@@ -43,6 +43,8 @@ type Client struct {
 	events chan any
 
 	mu       sync.Mutex
+	typing   map[string]*time.Timer         // chat -> pending "stopped typing"
+	pauseIn  time.Duration                  // how long "typing…" lasts without a refresh
 	senders  map[string]types.JID           // chat/msg -> sender, to react to a message
 	images   map[string]*waE2E.ImageMessage // image id -> photo, downloaded only if needed
 	reaction map[string]string              // chat/msg/user -> that user's current reaction
@@ -70,6 +72,8 @@ func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 		phone:    strings.TrimPrefix(strings.TrimSpace(phone), "+"),
 		log:      log,
 		events:   make(chan any, 256),
+		typing:   map[string]*time.Timer{},
+		pauseIn:  5 * time.Second,
 		senders:  map[string]types.JID{},
 		images:   map[string]*waE2E.ImageMessage{},
 		reaction: map[string]string{},
@@ -234,6 +238,7 @@ func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
 
 // SendText sends a plain text message.
 func (c *Client) SendText(ctx context.Context, chatID, text string) (string, error) {
+	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)
 	if err != nil {
 		return "", err
@@ -244,6 +249,7 @@ func (c *Client) SendText(ctx context.Context, chatID, text string) (string, err
 
 // EditText edits one of the bot's own messages.
 func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error {
+	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)
 	if err != nil {
 		return err
@@ -254,6 +260,7 @@ func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error
 
 // React reacts to a message the bot has seen.
 func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
+	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)
 	if err != nil {
 		return err
@@ -268,13 +275,42 @@ func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 	return err
 }
 
-// Typing shows "typing…" in the chat.
+// Typing shows "typing…" in the chat. WhatsApp keeps showing it until told
+// otherwise, so, like Telegram, it stops by itself if not refreshed within a
+// few seconds, and right away when the bot sends something.
 func (c *Client) Typing(ctx context.Context, chatID string) error {
 	jid, err := types.ParseJID(chatID)
 	if err != nil {
 		return err
 	}
+	c.mu.Lock()
+	if t, ok := c.typing[chatID]; ok {
+		t.Stop()
+	}
+	c.typing[chatID] = time.AfterFunc(c.pauseIn, func() { c.stopTyping(chatID) })
+	c.mu.Unlock()
 	return c.cli.SendChatPresence(ctx, jid, types.ChatPresenceComposing, types.ChatPresenceMediaText)
+}
+
+// stopTyping clears "typing…" if it is showing in the chat.
+func (c *Client) stopTyping(chatID string) {
+	c.mu.Lock()
+	t, ok := c.typing[chatID]
+	delete(c.typing, chatID)
+	c.mu.Unlock()
+	if !ok {
+		return
+	}
+	t.Stop()
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.cli.SendChatPresence(ctx, jid, types.ChatPresencePaused, types.ChatPresenceMediaText); err != nil {
+		c.log.Warn("stop typing", "err", err)
+	}
 }
 
 // FetchImage downloads a photo the bot has seen.

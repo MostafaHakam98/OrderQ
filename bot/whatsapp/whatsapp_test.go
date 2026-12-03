@@ -1,9 +1,11 @@
 package whatsapp
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -86,5 +88,35 @@ func TestConvertReactions(t *testing.T) {
 	// Empty text: the reaction was removed.
 	if _, r := c.convert(react("")); len(r) != 1 || r[0].Emoji != "🔥" || r[0].Added {
 		t.Fatalf("remove: %+v", r)
+	}
+}
+
+func TestTypingStops(t *testing.T) {
+	c := newTestClient(t)
+	c.pauseIn = 20 * time.Millisecond
+	chat := "12345@g.us"
+	pending := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		_, ok := c.typing[chat]
+		return ok
+	}
+
+	// Not connected, so sending fails, but the stop is still scheduled.
+	c.Typing(context.Background(), chat)
+	if !pending() {
+		t.Fatal("no stop scheduled")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if pending() {
+		t.Fatal("typing didn't stop by itself")
+	}
+
+	// Sending a message stops it right away.
+	c.pauseIn = time.Hour
+	c.Typing(context.Background(), chat)
+	c.React(context.Background(), chat, "unknown", "👍")
+	if pending() {
+		t.Fatal("typing still on after the bot reacted")
 	}
 }
