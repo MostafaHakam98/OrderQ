@@ -22,7 +22,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
 | Auto-close | At the cutoff in the list header (or a time given when opening). Orders opened without a cutoff close after a **configured default** (`DEFAULT_CUTOFF_MINUTES`, default 30 min); nothing is learned. Empty orders are cancelled instead |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
-| Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too |
+| Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too; otherwise the bot asks which order (see P1) |
 | Order input | Both reposted full lists and free-text orders from each person |
 | Reposted lists | Merged into the bot's state, never silently dropped |
 | Edits to someone else's line | Accepted; the owner is notified (see P4) |
@@ -70,9 +70,13 @@ can read messages while an order is open.
 
 ## 3. Approved rules (P1–P6)
 
-- **P1 — Routing with several open orders.** A message that isn't a reply and has no
-  restaurant name the LLM can tie to an open order gets 🤔. The sender resends it as a
-  reply to the right order's opening message.
+- **P1 — Routing with several open orders.** When a message, a list or a receipt photo
+  could belong to more than one order, the bot posts one message to the sender listing
+  those orders, numbered, with each one's state (open / closes at / waiting for prices /
+  waiting for payments). The sender replies to it with the number (or the restaurant
+  name) and the original message is applied to that order, with no new LLM call; the
+  question is edited to show the choice. Only the sender can answer (anyone, in test
+  mode). Unanswered questions are forgotten after 2 hours.
 - **P2 — Not understood.** 🤔 only. If the sender replies "?" to it, the bot answers with
   one line explaining why (only on request).
 - **P3 — A repost drops a line.**

@@ -64,6 +64,7 @@ type Service struct {
 	orders        []*Order
 	members       map[string]map[string]Member // chat -> account id -> member (memory only)
 	reasons       map[string]string            // chat/msg -> why the bot reacted 🤔
+	pending       map[string]*pendingChoice    // chat/question msg -> message waiting for "which order?"
 	nextReminder  time.Time
 }
 
@@ -71,7 +72,7 @@ type Service struct {
 func New(c Config) (*Service, error) {
 	b := &Service{msg: c.Chat, llm: c.Model, st: c.Store, username: c.BotUsername, loc: c.Location,
 		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate, defaultCutoff: c.DefaultCutoff,
-		members: map[string]map[string]Member{}, reasons: map[string]string{}}
+		members: map[string]map[string]Member{}, reasons: map[string]string{}, pending: map[string]*pendingChoice{}}
 	if b.loc == nil {
 		loc, err := time.LoadLocation("Africa/Cairo")
 		if err != nil {
@@ -141,12 +142,15 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 		}
 		return
 	}
+	if b.answerChoice(ctx, m) {
+		return
+	}
 	if m.ImageID != "" {
-		b.handleImage(ctx, m)
+		b.handleImage(ctx, m, nil)
 		return
 	}
 	if rl, ok := parseList(m.Text); ok {
-		b.handleList(ctx, m, rl)
+		b.handleList(ctx, m, rl, nil)
 		return
 	}
 	active := b.active(m.ChatID)
@@ -164,7 +168,7 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 		b.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
 		return
 	}
-	b.apply(ctx, m, in, active)
+	b.apply(ctx, m, in, active, nil)
 }
 
 func (b *Service) interpret(ctx context.Context, m Message, c Context) (Interpretation, error) {
@@ -183,7 +187,9 @@ func (b *Service) interpret(ctx context.Context, m Message, c Context) (Interpre
 
 // handleList handles a "<Restaurant> order [cutoff]:" list. It opens the order
 // if needed and reads known lines itself; only unknown lines go to the LLM.
-func (b *Service) handleList(ctx context.Context, m Message, rl rawList) {
+// forced is the order picked in answer to "which order?" (or nil).
+func (b *Service) handleList(ctx context.Context, m Message, rl rawList, forced *Order) {
+	original := rl
 	var expanded []string
 	for _, l := range rl.Lines {
 		expanded = append(expanded, expandVariants(l)...)
@@ -191,7 +197,10 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList) {
 	rl.Lines = expanded
 	name := b.canonicalRestaurant(rl.Restaurant)
 	active := b.active(m.ChatID)
-	o := b.byReply(m, active)
+	o := forced
+	if o == nil {
+		o = b.byReply(m, active)
+	}
 	if o == nil {
 		var same []*Order
 		for _, x := range active {
@@ -204,7 +213,7 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList) {
 		case 1:
 			o = same[0]
 		default:
-			b.fail(ctx, m, "There are several "+name+" orders open. Send the list as a reply to the right order's first message.")
+			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "list", list: original, orders: same})
 			return
 		}
 	}
@@ -347,7 +356,8 @@ func contains(xs []int, x int) bool {
 	return false
 }
 
-func (b *Service) apply(ctx context.Context, m Message, in Interpretation, active []*Order) {
+// forced is the order picked in answer to "which order?" (or nil).
+func (b *Service) apply(ctx context.Context, m Message, in Interpretation, active []*Order, forced *Order) {
 	if in.Intent == IntentNone || in.Intent == "" {
 		return
 	}
@@ -378,9 +388,16 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 		return
 	}
 
-	o := b.route(m, in, active)
+	o, candidates := forced, []*Order(nil)
 	if o == nil {
-		b.fail(ctx, m, "Which order is this for? Send it as a reply to the order's opening message.")
+		o, candidates = b.route(m, in, active)
+	}
+	if o == nil {
+		if len(candidates) > 1 {
+			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "message", in: in, orders: candidates})
+		} else {
+			b.fail(ctx, m, "There's no open order for that. Start one with a list like \"Costa order:\" or by mentioning me.")
+		}
 		return
 	}
 	resolve := b.resolver(o.ChatID)
@@ -877,9 +894,11 @@ func (b *Service) byReply(m Message, orders []*Order) *Order {
 // route picks the order a message is about: the order replied to, else the
 // one the LLM named, else the only active order the intent fits (items and
 // "close" fit open orders, prices and totals fit closed ones).
-func (b *Service) route(m Message, in Interpretation, active []*Order) *Order {
+//
+// When it can't tell, it returns the orders it could be (to ask the sender).
+func (b *Service) route(m Message, in Interpretation, active []*Order) (*Order, []*Order) {
 	if o := b.byReply(m, active); o != nil {
-		return o
+		return o, nil
 	}
 	fits := map[string]string{IntentOrderList: StatusOpen, IntentOrderChanges: StatusOpen, IntentClose: StatusOpen,
 		IntentSetPrices: StatusClosed, IntentSetTotal: StatusClosed}
@@ -895,23 +914,23 @@ func (b *Service) route(m Message, in Interpretation, active []*Order) *Order {
 		}
 	}
 	if ref := norm(in.OrderRef); ref != "" {
-		var match *Order
+		var matches []*Order
 		for _, o := range active {
 			if norm(o.Restaurant) == ref {
-				if match != nil {
-					return nil
-				}
-				match = o
+				matches = append(matches, o)
 			}
 		}
-		if match != nil {
-			return match
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+		if len(matches) > 1 {
+			return nil, matches
 		}
 	}
 	if len(active) == 1 {
-		return active[0]
+		return active[0], nil
 	}
-	return nil
+	return nil, active
 }
 
 func (b *Service) context(m Message, active []*Order) Context {

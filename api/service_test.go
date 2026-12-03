@@ -349,10 +349,6 @@ func TestRoutingWithTwoOrders(t *testing.T) {
 	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Koshary"}, mention)
 
 	add := &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}}
-	id := h.say(omar, add)
-	if h.msg.reactions[id] != ReactHuh {
-		t.Fatal("ambiguous message was applied")
-	}
 	h.say(omar, add, replyTo(a))
 	if len(h.b.orders[0].Lines) != 1 || len(h.b.orders[1].Lines) != 0 {
 		t.Fatal("reply didn't route to the Lamada order")

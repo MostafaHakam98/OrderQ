@@ -11,10 +11,17 @@ import (
 // handleImage treats a photo from someone in an order as that order's receipt.
 // The order stays the truth for who ordered what; the receipt gives the prices
 // and fees, and teaches official item names.
-func (b *Service) handleImage(ctx context.Context, m Message) {
-	o := b.receiptOrder(m)
+// forced is the order picked in answer to "which order?" (or nil).
+func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
+	o, candidates := forced, []*Order(nil)
 	if o == nil {
-		return // not a receipt for any order we know: ignore the photo
+		o, candidates = b.receiptOrder(m)
+	}
+	if o == nil {
+		if len(candidates) > 1 {
+			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "photo", orders: candidates})
+		}
+		return // otherwise not a receipt for any order we know: ignore the photo
 	}
 	if len(o.Lines) == 0 {
 		return
@@ -77,14 +84,15 @@ func (b *Service) handleImage(ctx context.Context, m Message) {
 
 // receiptOrder finds the order a photo belongs to: the one replied to, else
 // the only order (not yet fully paid) that the sender started or ordered in.
-func (b *Service) receiptOrder(m Message) *Order {
+// If there are several, it returns them instead.
+func (b *Service) receiptOrder(m Message) (*Order, []*Order) {
 	var candidates []*Order
 	for _, o := range b.orders {
 		if o.ChatID != m.ChatID || o.Status == StatusCancelled {
 			continue
 		}
 		if m.ReplyToMsgID != "" && (o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID || o.SplitMsgID == m.ReplyToMsgID) {
-			return o
+			return o, nil
 		}
 		if o.Status == StatusSplit && !owes(o) {
 			continue
@@ -94,9 +102,9 @@ func (b *Service) receiptOrder(m Message) *Order {
 		}
 	}
 	if len(candidates) == 1 {
-		return candidates[0]
+		return candidates[0], nil
 	}
-	return nil
+	return nil, candidates
 }
 
 func (b *Service) inOrder(o *Order, id string) bool {

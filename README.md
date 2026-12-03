@@ -69,8 +69,9 @@ Data lives in the `data` Docker volume (SQLite files).
 | `@yourbot I'm marven` | 👍: links you to the name "marven" in lists |
 | reply `?` to a message the bot reacted 🤔 to | one line explaining why |
 
-If several orders are open, reply to the order's opening message so the bot knows which
-one you mean.
+If several orders are open and the bot can't tell which one you mean, it lists them,
+numbered, and asks you; reply to that message with the number. (Replying to an order's
+first message also works.)
 
 The bot learns: each receipt teaches the official item names and how your group writes
 them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then read
