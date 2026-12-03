@@ -6,6 +6,7 @@
 //	GEMINI_API_KEY  Google AI Studio key (required)
 //	GEMINI_MODEL    Gemini model (default gemini-flash-latest)
 //	GEMINI_THINKING Gemini 3 thinking level: minimal (default), low, medium, high, or off
+//	GEMINI_RETRIES  retries when Gemini is unavailable (default 2; 0 = off)
 //	DB_PATH         SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
 //	DEV_IMPERSONATE 1 = testing: "as ali: ..." acts as Ali (never in real groups)
@@ -62,6 +63,14 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	gem := llm.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
+	gem.Log = log
+	if v := os.Getenv("GEMINI_RETRIES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("GEMINI_RETRIES must be 0 or more, got %q", v)
+		}
+		gem.Retries = n
+	}
 
 	dev := os.Getenv("DEV_IMPERSONATE") == "1"
 	cutoff := 30 * time.Minute
@@ -80,7 +89,7 @@ func run(log *slog.Logger) error {
 	if dev {
 		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
 	}
-	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "default_cutoff", cutoff, "db", dbPath)
+	log.Info("started", "bot", "@"+me.Username, "model", gem.Model, "thinking", gem.Thinking, "retries", gem.Retries, "default_cutoff", cutoff, "db", dbPath)
 
 	go func() {
 		t := time.NewTicker(15 * time.Second)

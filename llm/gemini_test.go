@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"orderbot/bot"
 )
@@ -56,7 +57,7 @@ func TestInterpretAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := New("k", "", "")
-	g.BaseURL = srv.URL
+	g.BaseURL, g.Retries = srv.URL, 0
 	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "RESOURCE_EXHAUSTED") {
 		t.Fatalf("err = %v", err)
 	}
@@ -82,5 +83,40 @@ func TestReadReceipt(t *testing.T) {
 	}
 	if got.GenerationConfig.ThinkingConfig.ThinkingLevel != "low" {
 		t.Fatal("receipts should think at least low")
+	}
+}
+
+func TestRetriesWhenUnavailable(t *testing.T) {
+	calls := 0
+	status := 503
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls <= 2 {
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":{"code":503,"message":"high demand","status":"UNAVAILABLE"}}`))
+			return
+		}
+		w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"intent\":\"none\",\"confident\":true}"}]}}]}`))
+	}))
+	defer srv.Close()
+	g := New("k", "m1", "")
+	g.BaseURL, g.Backoff, g.Log = srv.URL, []time.Duration{time.Millisecond}, nil
+
+	// Two 503s, then success: within the default 2 retries.
+	in, err := g.Interpret(context.Background(), bot.Context{})
+	if err != nil || in.Intent != "none" || calls != 3 {
+		t.Fatalf("err %v, intent %q, calls %d", err, in.Intent, calls)
+	}
+
+	// With 1 retry the second 503 is final.
+	calls, g.Retries = 0, 1
+	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") || calls != 2 {
+		t.Fatalf("err %v, calls %d", err, calls)
+	}
+
+	// A bad request is not retried.
+	calls, g.Retries, status = 0, 2, 400
+	if _, err := g.Interpret(context.Background(), bot.Context{}); err == nil || calls != 1 {
+		t.Fatalf("400 retried: calls %d", calls)
 	}
 }

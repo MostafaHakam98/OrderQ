@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -28,7 +30,16 @@ type Gemini struct {
 	Thinking string // Gemini 3 thinkingLevel (minimal, low, medium, high); "off" = don't send
 	BaseURL  string // default https://generativelanguage.googleapis.com
 	HTTP     *http.Client
+	// Retries is how many times a call is retried when the model is
+	// unavailable (503), rate limited (429), has a server error, or the
+	// connection fails. Backoff is the wait before each retry.
+	Retries int
+	Backoff []time.Duration
+	Log     *slog.Logger
 }
+
+// DefaultRetries is used by New.
+const DefaultRetries = 2
 
 // New returns a Gemini client.
 func New(key, model, thinking string) *Gemini {
@@ -39,7 +50,8 @@ func New(key, model, thinking string) *Gemini {
 		thinking = DefaultThinking
 	}
 	return &Gemini{Key: key, Model: model, Thinking: thinking, BaseURL: "https://generativelanguage.googleapis.com",
-		HTTP: &http.Client{Timeout: 60 * time.Second}}
+		HTTP: &http.Client{Timeout: 60 * time.Second}, Retries: DefaultRetries,
+		Backoff: []time.Duration{2 * time.Second, 5 * time.Second}, Log: slog.Default()}
 }
 
 const systemPrompt = `You read one message from a group chat where friends order food together, and you return JSON describing it. Messages can be English, Arabic, or Franco-Arabic (Arabic written in Latin letters, with digits like 2, 3, 5, 7 for Arabic sounds).
@@ -202,7 +214,36 @@ func (g *Gemini) ReadReceipt(ctx context.Context, c bot.ReceiptContext, image []
 	return out, err
 }
 
+// retryable marks errors worth another try: the model is busy or down.
+type retryable struct{ error }
+
 func (g *Gemini) generate(ctx context.Context, thinking, system string, parts []part, schema map[string]any, out any) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = g.generateOnce(ctx, thinking, system, parts, schema, out)
+		var r retryable
+		if err == nil || !errors.As(err, &r) || attempt >= g.Retries {
+			if r.error != nil {
+				return r.error
+			}
+			return err
+		}
+		wait := 5 * time.Second
+		if len(g.Backoff) > 0 {
+			wait = g.Backoff[min(attempt, len(g.Backoff)-1)]
+		}
+		if g.Log != nil {
+			g.Log.Warn("gemini unavailable, retrying", "attempt", attempt+1, "of", g.Retries, "in", wait, "err", r.error)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (g *Gemini) generateOnce(ctx context.Context, thinking, system string, parts []part, schema map[string]any, out any) error {
 	gc := generationConfig{ResponseMimeType: "application/json", ResponseSchema: schema}
 	if thinking != "" && thinking != "off" {
 		gc.ThinkingConfig = &thinkingConfig{ThinkingLevel: thinking}
@@ -224,22 +265,37 @@ func (g *Gemini) generate(ctx context.Context, thinking, system string, parts []
 	req.Header.Set("x-goog-api-key", g.Key)
 	resp, err := g.HTTP.Do(req)
 	if err != nil {
-		return err
+		var timeout interface{ Timeout() bool }
+		if ctx.Err() != nil || (errors.As(err, &timeout) && timeout.Timeout()) {
+			return err // already waited a long time: don't retry
+		}
+		return retryable{err} // connection refused / reset
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return err
+		return retryable{err}
 	}
+	busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusInternalServerError ||
+		resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable ||
+		resp.StatusCode == http.StatusGatewayTimeout
 	var r response
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return fmt.Errorf("gemini: HTTP %d: unreadable response", resp.StatusCode)
+		err = fmt.Errorf("gemini: HTTP %d: unreadable response", resp.StatusCode)
+		if busy {
+			return retryable{err}
+		}
+		return err
 	}
-	if r.Error != nil {
-		return fmt.Errorf("gemini: %d %s: %s", r.Error.Code, r.Error.Status, r.Error.Message)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("gemini: HTTP %d", resp.StatusCode)
+	if r.Error != nil || resp.StatusCode != http.StatusOK {
+		err := fmt.Errorf("gemini: HTTP %d", resp.StatusCode)
+		if r.Error != nil {
+			err = fmt.Errorf("gemini: %d %s: %s", r.Error.Code, r.Error.Status, r.Error.Message)
+		}
+		if busy {
+			return retryable{err}
+		}
+		return err
 	}
 	if r.PromptFeedback != nil && r.PromptFeedback.BlockReason != "" {
 		return fmt.Errorf("gemini: blocked: %s", r.PromptFeedback.BlockReason)
