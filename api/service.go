@@ -1123,6 +1123,12 @@ func (b *Service) reason(m Message, why string) {
 }
 
 // fail reacts 🤔 and remembers why, for a "?" reply.
+// failLoud is fail for problems people must see now: it also posts why.
+func (b *Service) failLoud(ctx context.Context, m Message, why string) {
+	b.fail(ctx, m, why)
+	b.send(ctx, m.ChatID, why)
+}
+
 func (b *Service) fail(ctx context.Context, m Message, why string) {
 	b.reason(m, why)
 	b.react(ctx, m.ChatID, m.MsgID, ReactHuh)

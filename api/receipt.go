@@ -59,7 +59,10 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 
 	prices, notes, aliases, err := matchReceipt(lines, r)
 	if err != nil {
-		b.fail(ctx, m, "The receipt doesn't match the order: "+err.Error()+". You can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").")
+		// Said out loud, not only as 🤔: the photo may be far up the chat, and
+		// people need to know the receipt wasn't used.
+		b.failLoud(ctx, m, fmt.Sprintf("That receipt doesn't match the %s order (%s): %s. Nothing was priced. %s can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").",
+			o.Restaurant, o.InitiatorName, err.Error(), o.InitiatorName))
 		return
 	}
 	if o.Status == StatusOpen {
@@ -76,27 +79,21 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	}
 	o.Notes = notes
 	if err := b.postSplit(ctx, o, false); err != nil {
-		b.fail(ctx, m, "I couldn't split it: "+err.Error()+".")
+		b.failLoud(ctx, m, fmt.Sprintf("I couldn't split the %s order (%s): %s.", o.Restaurant, o.InitiatorName, err.Error()))
 		return
 	}
 	b.learnFromReceipt(o, lines, aliases)
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
-// receiptOrder finds the order a photo belongs to: the one replied to, else
-// the only order (not yet fully paid) that the sender started or ordered in.
+// receiptOrder finds the open or closed order a photo belongs to: the one
+// replied to, else the only one the sender started or ordered in.
 // If there are several, it returns them instead.
 func (b *Service) receiptOrder(m Message) (*Order, []*Order) {
 	var candidates []*Order
-	for _, o := range b.orders {
-		if o.ChatID != m.ChatID || o.Status == StatusCancelled {
-			continue
-		}
-		if m.ReplyToMsgID != "" && (o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID || o.SplitMsgID == m.ReplyToMsgID) {
+	for _, o := range b.active(m.ChatID) { // open or closed: a split one only waits for payments
+		if m.ReplyToMsgID != "" && (o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID) {
 			return o, nil
-		}
-		if o.Status == StatusSplit && !owes(o) {
-			continue
 		}
 		if b.inOrder(o, m.From.ID) {
 			candidates = append(candidates, o)

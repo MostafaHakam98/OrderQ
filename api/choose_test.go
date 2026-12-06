@@ -43,7 +43,7 @@ func TestAskWhichOrderForAMessage(t *testing.T) {
 	if h.msg.reactions[orig] != ReactOK || h.msg.reactions[id] != ReactOK || len(h.llm.calls) != calls {
 		t.Fatal("reactions or extra LLM call")
 	}
-	if !strings.HasSuffix(h.msg.edits[q.id], "→ Koshary") {
+	if !strings.HasSuffix(h.msg.edits[q.id], "→ Koshary (Ali)") {
 		t.Fatalf("question not updated:\n%s", h.msg.edits[q.id])
 	}
 	// Answering again does nothing (the question is done).
@@ -94,6 +94,26 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 	h.say(islam, nil, replyTo(q.id), func(m *Message) { m.Text = "2" })
 	if h.llm.receipts != 1 || h.b.orders[1].Status != StatusSplit || h.msg.reactions[photo] != ReactOK {
 		t.Fatalf("receipt not applied to order 2: status %s", h.b.orders[1].Status)
+	}
+	if !strings.HasSuffix(h.msg.edits[q.id], "→ Costa (Ali)") {
+		t.Fatalf("question doesn't say which Costa:\n%s", h.msg.edits[q.id])
+	}
+
+	// Order 2 is split now (islam still owes on it): it only waits for payments,
+	// so his next photo goes straight to order 1, with no question.
+	sent := len(h.msg.sent)
+	// (The fake receipt doesn't match order 1, so it's 🤔; what matters is
+	// that it was read for order 1.)
+	photo = h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
+	if h.llm.receipts != 2 || h.msg.reactions[photo] != ReactHuh ||
+		!strings.Contains(h.b.reasons["g/"+photo], "doesn't match the Costa order (Islam Ahmed)") ||
+		!strings.HasPrefix(lastSent(h).text, "That receipt doesn't match the Costa order (Islam Ahmed)") {
+		t.Fatalf("photo not read for the closed order: %d receipts, reaction %q", h.llm.receipts, h.msg.reactions[photo])
+	}
+	for _, m := range h.msg.sent[sent:] {
+		if strings.Contains(m.text, "which order") {
+			t.Fatalf("asked about a split order:\n%s", m.text)
+		}
 	}
 }
 

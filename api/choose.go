@@ -95,7 +95,7 @@ func (b *Service) answerChoice(ctx context.Context, m Message) bool {
 		return true
 	}
 	delete(b.pending, key)
-	if err := b.msg.EditText(ctx, m.ChatID, m.ReplyToMsgID, choiceText(p, b.loc, o.Restaurant)); err != nil {
+	if err := b.msg.EditText(ctx, m.ChatID, m.ReplyToMsgID, choiceText(p, b.loc, fmt.Sprintf("%s (%s)", o.Restaurant, o.InitiatorName))); err != nil {
 		b.log.Error("edit choice", "err", err)
 	}
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
