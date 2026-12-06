@@ -12,6 +12,9 @@
 //	WHATSAPP_DB             WhatsApp login session (default /data/whatsapp.db)
 //	DB_PATH                 SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
+//	LLM_READS_ALL           1 = send every group message (with the ones before it) to
+//	                        the model, not only those that look like orders. Only with
+//	                        MODEL_PROVIDER=openai on this machine or the local network
 //	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali, "remind" sends the
 //	                        payment reminder now (never in real groups)
 //	LOG_LEVEL               debug, info (default), warn or error
@@ -24,6 +27,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -68,6 +73,12 @@ func run(log *slog.Logger, loc *time.Location) error {
 		}
 		cutoff = time.Duration(n) * time.Minute
 	}
+	readAll := os.Getenv("LLM_READS_ALL") == "1"
+	if readAll {
+		if err := checkLocal(llm.Provider, os.Getenv("OPENAI_BASE_URL")); err != nil {
+			return fmt.Errorf("LLM_READS_ALL: %w", err)
+		}
+	}
 	dbPath := envOr("DB_PATH", "/data/orderbot.db")
 	dev := os.Getenv("DEV_IMPERSONATE") == "1"
 	if dev && !api.DevBuild {
@@ -101,9 +112,12 @@ func run(log *slog.Logger, loc *time.Location) error {
 	}
 	defer st.Close()
 	service, err := api.New(api.Config{Chat: platform, Model: llm.Model, Store: st, BotUsername: name, Location: loc,
-		Log: log, DevImpersonate: dev, DefaultCutoff: cutoff})
+		Log: log, DevImpersonate: dev, ReadAll: readAll, DefaultCutoff: cutoff})
 	if err != nil {
 		return err
+	}
+	if readAll {
+		log.Info("reading every group message", "model", llm.Name)
 	}
 	if dev {
 		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
@@ -125,6 +139,29 @@ func run(log *slog.Logger, loc *time.Location) error {
 	}()
 	platform.Run(ctx, service)
 	log.Info("stopped", "reason", context.Cause(ctx))
+	return nil
+}
+
+// checkLocal makes sure every message stays on this machine or the local
+// network: the model must be an OpenAI-compatible server whose address is
+// loopback or private.
+func checkLocal(provider, baseURL string) error {
+	if provider != "openai" {
+		return fmt.Errorf("needs a local model (MODEL_PROVIDER=openai), not %s: every message would leave the network", provider)
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("can't read OPENAI_BASE_URL %q", baseURL)
+	}
+	ips, err := net.LookupIP(u.Hostname())
+	if err != nil {
+		return fmt.Errorf("can't resolve %s: %w", u.Hostname(), err)
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() && !ip.IsPrivate() {
+			return fmt.Errorf("OPENAI_BASE_URL %s is not on this machine or the local network (%s)", baseURL, ip)
+		}
+	}
 	return nil
 }
 

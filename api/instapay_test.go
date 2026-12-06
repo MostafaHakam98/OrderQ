@@ -43,10 +43,10 @@ func TestInstapayAmountClosedBySender(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 
-	// First reminder 3 hours later, then every 3 hours.
-	h.tickUntil(h.now.Add(2*time.Hour + 55*time.Minute))
+	// First reminder a day later.
+	h.tickUntil(h.now.Add(23*time.Hour + 55*time.Minute))
 	if n := len(h.reminders()); n != 0 {
-		t.Fatalf("%d reminders before 3 hours", n)
+		t.Fatalf("%d reminders before a day", n)
 	}
 	h.tickUntil(h.now.Add(10 * time.Minute)) // 15:05
 	rems := h.reminders()
@@ -81,7 +81,7 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 	if r.Amount != 0 || r.Payee.ID != "7" {
 		t.Fatalf("request: %+v", r)
 	}
-	h.tickUntil(h.now.Add(3 * time.Hour))
+	h.tickUntil(h.now.Add(24 * time.Hour))
 	if rems := h.reminders(); len(rems) != 1 || !strings.HasPrefix(rems[0].text, "@all Instapay reminder: to @youssef_ouf") {
 		t.Fatalf("reminders: %+v", rems)
 	}
@@ -123,14 +123,14 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 
 func TestInstapayQuietHoursAndRestart(t *testing.T) {
 	h := newHarness(t)
-	h.now = h.now.Add(8 * time.Hour) // 20:00 Cairo: 23:00 is too late
+	h.now = h.now.Add(10*time.Hour + 30*time.Minute) // 22:30 Cairo: a day later is too late
 	h.say(islam, nil, text("انستا باي ٧٥"))
 	r := h.b.requests[0]
 	if r.Amount != 7500 {
 		t.Fatalf("arabic: %+v", r)
 	}
-	if got := r.NextAt.In(h.b.loc); got.Day() != 4 || got.Hour() != 10 || got.Minute() != 0 {
-		t.Fatalf("next reminder at %v, want 4 Dec 10:00", got)
+	if got := r.NextAt.In(h.b.loc); got.Day() != 5 || got.Hour() != 10 || got.Minute() != 0 {
+		t.Fatalf("next reminder at %v, want 5 Dec 10:00", got)
 	}
 
 	// Survives a restart.
@@ -139,10 +139,10 @@ func TestInstapayQuietHoursAndRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v", h.b.requests)
 	}
 
-	// 10:00, 13:00, 16:00, 19:00, then 10:00 the next day: never at night.
-	h.tickUntil(time.Date(2026, 12, 5, 10, 30, 0, 0, h.b.loc))
-	if n := len(h.reminders()); n != 5 {
-		t.Fatalf("%d reminders, want 5", n)
+	// Once a day, never at night: 5, 6 and 7 Dec at 10:00.
+	h.tickUntil(time.Date(2026, 12, 7, 10, 30, 0, 0, h.b.loc))
+	if n := len(h.reminders()); n != 3 {
+		t.Fatalf("%d reminders, want 3", n)
 	}
 }
 

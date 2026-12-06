@@ -21,58 +21,167 @@ const (
 )
 
 var (
-	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                                      // "Costa Order Cuttoff 9:20:"
-	headerRe2 = regexp.MustCompile(`(?i)^order\s+(?:from\s+)?(.+?)\s*(\b` + cutoffWords + `\b.*)?$`) // "Order Baraka:"
-	cutoffRe  = regexp.MustCompile(`(?i)` + cutoffWords + `\s*:?\s*` + clock)
-	clockRe   = regexp.MustCompile(clock)
-	qtyRe     = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×]\s*(.*)$`)
+	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                         // "Costa Order Cuttoff 9:20:"
+	headerRe2 = regexp.MustCompile(`(?i)^order(?:ing)?\s+(?:(?:from|men|mn)\s+)?(.+)$`) // "Order Baraka:", "Ordering abo youness in 10 mins"
+	// timeStartRe finds where a time starts in a header, after the restaurant.
+	timeStartRe = regexp.MustCompile(`(?i)\s*(?:\(|\b(?:` + cutoffWords + `|at|in\s+(?:\d+|an?|half|nos|one))\b|\b\d{1,2}(?:[:.]\d{2}|\s*[ap]\.?m\b)).*$`)
+	inMinRe     = regexp.MustCompile(`(?i)\bin\s+(\d{1,3})\s*(?:mins?|minutes?|m)\b`)
+	ampmRe      = regexp.MustCompile(`(?i)\b(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m\b`)
+	clockRe     = regexp.MustCompile(clock)
+	// bareClockRe is an hour alone, right after a cutoff word ("cutoff 2").
+	bareClockRe = regexp.MustCompile(`(?i)` + cutoffWords + `\s*:?\s*(?:at\s+)?(\d{1,2})\s*$`)
+	qtyRe       = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×*]\s*(.*)$`)
+	// namedRe is a line ending with names in brackets: "chicken breast (yasser)".
+	namedRe   = regexp.MustCompile(`\([^()]*(?:\([^()]*\)[^()]*)*\)[\s.,;:]*$`)
 	namesRe   = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)[\s.,;:]*$`)
 	nameQty   = regexp.MustCompile(`^(.*?)\s+(\d{1,3})$`)
 	nameSepRe = regexp.MustCompile(`\s*(?:,|&|\band\b|،)\s*`)
 )
 
-// rawList is a message shaped like "<Restaurant> order [cutoff 9:20]:" + item lines.
+// when is a cutoff as written: a clock time, or minutes from now.
+type when struct {
+	Hour, Min int
+	AMPM      bool // Hour is 0-23 as written with am/pm, not either half of the day
+	In        int  // minutes from now ("in 10 mins"); 0 = use Hour:Min
+	OK        bool
+}
+
+// at is the time w means, written at now.
+func (w when) at(now time.Time, loc *time.Location) time.Time {
+	if w.In > 0 {
+		return now.Add(time.Duration(w.In) * time.Minute)
+	}
+	if w.AMPM {
+		return nextAt(now, loc, []int{w.Hour}, w.Min)
+	}
+	return cutoffTime(now, loc, w.Hour, w.Min)
+}
+
+// parseWhen reads a cutoff from s: "9:20", "2pm", "1:30 pm", "in 10 mins",
+// or an hour alone after a cutoff word ("cutoff 2"). With both a clock time
+// and minutes from now ("in 10 mins (1 pm)"), the later one wins.
+func parseWhen(s string, now time.Time, loc *time.Location) (when, time.Time) {
+	var ws []when
+	if m := inMinRe.FindStringSubmatch(s); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		if n > 0 {
+			ws = append(ws, when{In: n, OK: true})
+		}
+	}
+	if m := ampmRe.FindStringSubmatch(s); m != nil {
+		h, _ := strconv.Atoi(m[1])
+		mi, _ := strconv.Atoi(m[2])
+		if h >= 1 && h <= 12 && mi < 60 {
+			if strings.EqualFold(m[3], "p") && h < 12 {
+				h += 12
+			}
+			if strings.EqualFold(m[3], "a") && h == 12 {
+				h = 0
+			}
+			ws = append(ws, when{Hour: h, Min: mi, AMPM: true, OK: true})
+		}
+	} else if h, mi, ok := parseClock(s); ok {
+		ws = append(ws, when{Hour: h, Min: mi, OK: true})
+	} else if m := bareClockRe.FindStringSubmatch(s); m != nil {
+		if h, _ := strconv.Atoi(m[1]); h >= 1 && h <= 23 {
+			ws = append(ws, when{Hour: h, OK: true})
+		}
+	}
+	var best when
+	var bestAt time.Time
+	for _, w := range ws {
+		if t := w.at(now, loc); bestAt.IsZero() || t.After(bestAt) {
+			best, bestAt = w, t
+		}
+	}
+	return best, bestAt
+}
+
+// rawList is a message shaped like a header ("<Restaurant> order [cutoff 9:20]:",
+// "Order from <Restaurant>", "Ordering <Restaurant> in 10 mins", or just the
+// restaurant's name) and item lines. A header alone ("Order sultan ayoub
+// cutoff 2:30") is a list with no lines: it only opens the order.
 type rawList struct {
 	Restaurant string
-	Hour, Min  int // cutoff, if HasCutoff
-	HasCutoff  bool
+	Cutoff     string // the header's text after the restaurant, read with parseWhen
 	Lines      []string
+	BareName   bool // the header is only a name ("Gad"), not "... order"
+}
+
+// headerStop are words that, as a whole header, are not a restaurant.
+var headerStop = map[string]bool{
+	"now": true, "done": true, "it": true, "this": true, "that": true, "please": true, "pls": true, "plz": true,
+	"again": true, "kaman": true, "tany": true, "tani": true, "soon": true, "later": true, "yalla": true,
+	"wait": true, "update": true, "updated": true, "final": true, "list": true, "edit": true, "edited": true,
+	"new": true, "total": true, "menu": true, "ok": true, "okay": true, "sorry": true, "correction": true,
+	"fixed": true, "ana": true, "me": true, "us": true, "anyone": true, "guys": true, "shabab": true,
+}
+
+// restaurantName checks a header's restaurant: short, with a letter, and
+// not just filler words ("ordering now").
+func restaurantName(s string) (string, bool) {
+	s = strings.Trim(clean(s), " -:*•")
+	f := strings.Fields(phraseKey(s))
+	if len(f) == 0 || len(f) > 4 || !strings.ContainsFunc(s, unicode.IsLetter) {
+		return "", false
+	}
+	for _, w := range f {
+		if !headerStop[w] {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// isItemLine is true for a line that looks like an order item: a bullet, a
+// quantity ("2x", "2*"), or names in brackets at the end.
+func isItemLine(l string) bool {
+	r, _ := utf8.DecodeRuneInString(l)
+	return strings.ContainsRune("-•*·–—", r) || qtyRe.MatchString(l) || namedRe.MatchString(l)
 }
 
 // parseList recognizes a list by its header. The header must name a short
-// restaurant and most following lines must look like items (bullet or "2x").
+// restaurant and most following lines must look like items. A header that is
+// only a name needs every line to look like an item, and a header alone must
+// start with "order".
 func parseList(text string) (rawList, bool) {
 	var rl rawList
 	var lines []string
 	for _, l := range strings.Split(text, "\n") {
-		if l = clean(l); l != "" {
+		if l = clean(l); l != "" && l != listFooter {
 			lines = append(lines, l)
 		}
 	}
-	if len(lines) < 2 {
+	if len(lines) == 0 {
 		return rl, false
 	}
-	m := headerRe.FindStringSubmatch(lines[0])
-	if m == nil {
-		m = headerRe2.FindStringSubmatch(lines[0])
-	}
-	if m == nil {
+	head := strings.TrimRight(lines[0], " :")
+	var name string
+	switch m := headerRe2.FindStringSubmatch(head); {
+	case m != nil:
+		name = m[1]
+		if loc := timeStartRe.FindStringIndex(name); loc != nil {
+			name, rl.Cutoff = name[:loc[0]], name[loc[0]:]
+		}
+	case len(lines) > 1 && headerRe.MatchString(head):
+		m := headerRe.FindStringSubmatch(head)
+		name, rl.Cutoff = m[1], m[2]
+	case len(lines) > 1 && !isItemLine(lines[0]) && !strings.ContainsFunc(head, unicode.IsDigit):
+		name, rl.BareName = head, true
+	default:
 		return rl, false
 	}
-	rl.Restaurant = strings.Trim(m[1], " -:*•")
-	if rl.Restaurant == "" || len(strings.Fields(rl.Restaurant)) > 4 {
+	var ok bool
+	if rl.Restaurant, ok = restaurantName(name); !ok {
 		return rl, false
-	}
-	if c := cutoffRe.FindString(m[2]); c != "" {
-		rl.Hour, rl.Min, rl.HasCutoff = parseClock(c)
 	}
 	itemish := 0
 	for _, l := range lines[1:] {
-		if r, _ := utf8.DecodeRuneInString(l); strings.ContainsRune("-•*·–—", r) || qtyRe.MatchString(l) {
+		if isItemLine(l) {
 			itemish++
 		}
 	}
-	if itemish*2 < len(lines)-1 {
+	if rl.BareName && itemish != len(lines)-1 || itemish*2 < len(lines)-1 {
 		return rl, false
 	}
 	rl.Lines = lines[1:]
@@ -93,14 +202,20 @@ func parseClock(s string) (hour, min int, ok bool) {
 // cutoffTime is the next time hour:min happens (trying both 12-hour halves),
 // or the most recent one if it passed less than 30 minutes ago.
 func cutoffTime(now time.Time, loc *time.Location, hour, min int) time.Time {
+	if hour >= 13 {
+		return nextAt(now, loc, []int{hour}, min)
+	}
+	return nextAt(now, loc, []int{hour % 12, hour%12 + 12}, min)
+}
+
+// nextAt is the next time one of hours:min happens, or the most recent one
+// if it passed less than 30 minutes ago.
+func nextAt(now time.Time, loc *time.Location, hours []int, min int) time.Time {
 	now = now.In(loc)
 	var best time.Time
 	for day := -1; day <= 1; day++ {
 		d := now.AddDate(0, 0, day)
-		for _, h := range []int{hour % 12, hour%12 + 12} {
-			if hour >= 13 && h != hour {
-				continue
-			}
+		for _, h := range hours {
 			t := time.Date(d.Year(), d.Month(), d.Day(), h, min, 0, 0, loc)
 			if t.After(now.Add(-30*time.Minute)) && (best.IsZero() || t.Before(best)) {
 				best = t

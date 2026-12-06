@@ -9,26 +9,86 @@ import (
 const costa5 = "Costa Order Cuttoff 9:20:\n\n- 3x cappuccino massimo skimmed. (Hakam, Ouf,heba)\n- ⁠1x cappuccino M (jumana)\n- ⁠1x cappuccino massimo (coconut milk) (yasmina)\n- ⁠1x pan swiss labnah zaatar (yasmina)\n- ⁠1x flat white coconut milk (menna)\n- ⁠1xcorto(peter)\n- ⁠1x cappuccino M (almond milk) (nada)"
 
 func TestParseList(t *testing.T) {
-	rl, ok := parseList(costa5)
-	if !ok || rl.Restaurant != "Costa" || !rl.HasCutoff || rl.Hour != 9 || rl.Min != 20 || len(rl.Lines) != 7 {
-		t.Fatalf("got %+v %v", rl, ok)
+	loc, _ := time.LoadLocation("Africa/Cairo")
+	now := time.Date(2026, 11, 17, 13, 6, 0, 0, loc)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 17, h, m, 0, 0, loc) }
+	cases := []struct {
+		text, restaurant string
+		lines            int
+		closes           time.Time // zero: no cutoff in the header
+	}{
+		{costa5, "Costa", 7, at(21, 20)},
+		{"Lamada order:\n- 4x crispy zinger tortella(amged, islam)\n- ⁠double lambirger (david)", "Lamada", 2, time.Time{}},
+		{"Order Baraka:\n5× 3 strips (Hakam spicy, Yasser)\n2× ranch sauce (Hakam, Aloush)", "Baraka", 2, time.Time{}},
+		{"Order from Costa cutoff 9:20:\n- 1x corto (peter)", "Costa", 1, at(21, 20)},
+		// From the real group:
+		{"Ordering abo youness in 10 mins (1 pm)\n1/3 chicken breast (yasser)", "abo youness", 1, at(13, 16)},
+		{"Ordering abo youness in 10 mins (1 pm)\n2* 1/3 chicken breast (yasser,hussein)\n1* chicken shawrma sandwich large(vero)\n1x medium chicken shawerma sandwich", "abo youness", 3, at(13, 16)},
+		{"Gad\n2x foul ma5sos(aloush, yasser)\n1x gebna mashweya (aloush)\n1x Mix(yasser)", "Gad", 3, time.Time{}},
+		{"Order sultan ayoub cutoff 2:30", "sultan ayoub", 0, at(14, 30)},
+		{"Order baraka:\n- 2x3 strips (hakam,david)\n- ⁠5 strips (hossam, hussein(spicy))\n- ⁠ranch sauce (hussein)", "baraka", 3, time.Time{}},
 	}
-	if rl, ok := parseList("Lamada order:\n- 4x crispy zinger tortella(amged, islam)\n- ⁠double lambirger (david)"); !ok || rl.Restaurant != "Lamada" || rl.HasCutoff {
-		t.Fatalf("lamada: %+v %v", rl, ok)
-	}
-	if rl, ok := parseList("Order Baraka:\n5× 3 strips (Hakam spicy, Yasser)\n2× ranch sauce (Hakam, Aloush)"); !ok || rl.Restaurant != "Baraka" || len(rl.Lines) != 2 {
-		t.Fatalf("baraka: %+v %v", rl, ok)
-	}
-	if rl, ok := parseList("Order from Costa cutoff 9:20:\n- 1x corto (peter)"); !ok || rl.Restaurant != "Costa" || !rl.HasCutoff || rl.Hour != 9 {
-		t.Fatalf("order from: %+v %v", rl, ok)
+	for _, c := range cases {
+		rl, ok := parseList(c.text)
+		if !ok || rl.Restaurant != c.restaurant || len(rl.Lines) != c.lines {
+			t.Fatalf("%q: got %+v %v", c.text, rl, ok)
+		}
+		w, closes := parseWhen(rl.Cutoff, now, loc)
+		if c.closes.IsZero() != !w.OK || w.OK && !closes.Equal(c.closes) {
+			t.Fatalf("%q: cutoff %q closes %s, want %s", c.text, rl.Cutoff, closes, c.closes)
+		}
 	}
 	for _, s := range []string{
 		"who wants to order from costa today?",
 		"I think we should order\nsomething later\nmaybe pizza",
 		"Costa order:",
+		"Ha order now",
+		"order now",
+		"Ordering in 10 mins",
+		"Wait\n2x foul (aloush)",
+		"Updated list\n2x foul (aloush)\n1x mix (yasser)",
+		"Gad\nthey have foul today\n2x foul (aloush)",
+		"Nabil: 249.48\nHussein: 249.48",
 	} {
-		if _, ok := parseList(s); ok {
-			t.Fatalf("not a list but parsed: %q", s)
+		if rl, ok := parseList(s); ok {
+			t.Fatalf("not a list but parsed: %q -> %+v", s, rl)
+		}
+	}
+}
+
+func TestParseWhen(t *testing.T) {
+	loc, _ := time.LoadLocation("Africa/Cairo")
+	now := time.Date(2026, 11, 17, 13, 57, 0, 0, loc)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 17, h, m, 0, 0, loc) }
+	for s, want := range map[string]time.Time{
+		"Cutoff 2:10":   at(14, 10),
+		"Cutoff 2pm":    at(14, 0),
+		"cutoff 2":      at(14, 0),
+		"by 1:30 pm":    at(13, 30),
+		"in 20 mins":    at(14, 17),
+		"till 14.30":    at(14, 30),
+		"cutoff 9:20am": time.Date(2026, 11, 18, 9, 20, 0, 0, loc),
+	} {
+		if w, got := parseWhen(s, now, loc); !w.OK || !got.Equal(want) {
+			t.Errorf("%q: got %s (%v), want %s", s, got, w.OK, want)
+		}
+	}
+	for _, s := range []string{"Costa wsal", "2 strips", "cutoff soon"} {
+		if w, _ := parseWhen(s, now, loc); w.OK {
+			t.Errorf("%q: read a time", s)
+		}
+	}
+}
+
+func TestIsCloseMessage(t *testing.T) {
+	for _, s := range []string{"🔒🔒", "Ha order now", "Ordered", "khalas talabt", "Ordering now", "closed", "I'm ordering now"} {
+		if !isCloseMessage(s) {
+			t.Errorf("missed %q", s)
+		}
+	}
+	for _, s := range []string{"Ordering abo youness in 10 mins (1 pm)", "Had 3ayz costa ?", "order from lamada", "Costa wsal", "Wait", "🔒 the door"} {
+		if isCloseMessage(s) {
+			t.Errorf("not a close: %q", s)
 		}
 	}
 }
@@ -153,5 +213,26 @@ func TestExpandVariants(t *testing.T) {
 	l, ok := parseLine("4x 3 strips spicy (Hakam, Aloush 2, Yasser)", map[string]string{phraseKey("3 strips spicy"): "S"})
 	if !ok || l.Qty != 4 || l.Names[1].Qty != 2 || l.Names[0].Qty != 0 {
 		t.Fatalf("parse back: %+v %v", l, ok)
+	}
+}
+
+func TestSameName(t *testing.T) {
+	known := map[string]string{"hazem": "1", "hatem": "2", "marven": "3"}
+	resolve := func(n string) string { return known[norm(n)] }
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"Marevn", "Marven", true}, // swapped letters
+		{"Marvn", "Marven", true},  // a letter missing
+		{"abdelaziz", "abdelazziz", true},
+		{"Hazem", "Hatem", false}, // two people the bot knows
+		{"Omar", "Amr", false},    // too short to guess
+		{"david", "dina", false},
+		{"Abdallah", "Abdelaziz", false},
+	} {
+		if got := sameName(c.a, c.b, resolve); got != c.same {
+			t.Errorf("%s / %s: %v", c.a, c.b, got)
+		}
 	}
 }

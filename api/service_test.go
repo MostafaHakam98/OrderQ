@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ type fakeMessenger struct {
 	reactions map[string]string // msg id -> emoji
 	ids       []string          // who the last SendMentions mentioned
 	all       bool              // and whether it mentioned everyone
+	typing    atomic.Int32      // "typing…" shown (from the bot's goroutine)
 }
 
 func newFakeMessenger() *fakeMessenger {
@@ -55,7 +57,10 @@ func (f *fakeMessenger) React(_ context.Context, _, id, emoji string) error {
 	return nil
 }
 
-func (f *fakeMessenger) Typing(context.Context, string) error { return nil }
+func (f *fakeMessenger) Typing(context.Context, string) error {
+	f.typing.Add(1)
+	return nil
+}
 
 func (f *fakeMessenger) MentionText(m Member) string { return atName(m) }
 
@@ -440,7 +445,7 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
 	o := h.b.orders[0]
 
-	h.now = h.now.Add(29 * time.Minute)
+	h.now = h.now.Add(29*time.Minute + closeGrace)
 	h.b.Tick(context.Background())
 	if o.Status != StatusOpen {
 		t.Fatal("closed too early")

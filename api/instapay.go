@@ -13,11 +13,12 @@ import (
 
 // An Instapay request is a message like "Instapay 50 please 🍩" or
 // "Instapay @youssef_ouf ya shbab": someone asking the group to pay them (or
-// the person mentioned). The bot reminds the group every requestEvery, during
-// the day, until the payee reacts 👍 to the request or to one of the
-// reminders. The person who sent it can close it the same way.
+// the person mentioned). The bot reminds the group once a day (requestEvery),
+// during the day, until the payee reacts 👍 to the request or to one of the
+// reminders. The person who sent it can close it the same way. Once the bot
+// is in a group, it is the one reminding: nobody else needs to.
 const (
-	requestEvery    = 3 * time.Hour
+	requestEvery    = 24 * time.Hour
 	requestDayStart = 10 // reminders only between 10:00 and 22:00 (bot location)
 	requestDayEnd   = 22
 )

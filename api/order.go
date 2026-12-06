@@ -23,6 +23,18 @@ func lineKey(item string, names []NameQty) string { return norm(item) + "|" + na
 
 func (l *Line) key() string { return lineKey(l.Item, l.Names) }
 
+// ownerLine says whether o has a line of item that someone sent for
+// themselves (no written names) and name is that person.
+func (o *Order) ownerLine(item, name string, resolve resolver) bool {
+	for _, l := range o.Lines {
+		if len(l.Names) == 0 && norm(l.Item) == norm(item) &&
+			(resolve(name) == l.OwnerID || sameName(name, l.OwnerName, resolve)) {
+			return true
+		}
+	}
+	return false
+}
+
 // owns says whether account id owns (or added) the line.
 func (l *Line) owns(id string, resolve resolver) bool {
 	if l.AddedBy == id || l.OwnerID == id {
@@ -72,7 +84,8 @@ func (o *Order) noteEdit(l *Line, from, to int, by Member, resolve resolver) {
 // (and noted if the line belongs to someone else). New lines are added; lines
 // without names belong to the poster. A line missing from the repost is
 // removed only if it belongs to the poster; otherwise it is kept and kept=true.
-func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept bool) {
+// Unless full, missing lines are left alone: lines someone sent on their own.
+func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver, full bool) (kept bool) {
 	type want struct {
 		item  string
 		qty   int
@@ -90,6 +103,11 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 			qty = 1
 		}
 		names := cleanNames(il.Names)
+		if len(names) == 1 && o.ownerLine(item, names[0].Name, resolve) {
+			// "(Ali Hakam)" in a copy of the bot's list is the line Ali
+			// sent for himself, which has an owner and no written names.
+			names = nil
+		}
 		k := lineKey(item, names)
 		if w, ok := wants[k]; ok {
 			w.qty += qty
@@ -106,10 +124,10 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 
 	// A line whose names changed ("(Hakam, Ouf)" -> "(Hakam, Ouf, heba)") is the
 	// same line edited, not a new one: same item, overlapping names, and the
-	// old version is missing from the repost.
+	// old version is missing from the repost. Only a full list says what's missing.
 	for _, k := range order {
 		w := wants[k]
-		if len(groups[k]) > 0 || len(w.names) == 0 {
+		if len(groups[k]) > 0 || len(w.names) == 0 || !full {
 			continue
 		}
 		for ok, g := range groups {
@@ -117,7 +135,7 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 				continue
 			}
 			l := g[0]
-			if norm(l.Item) != norm(w.item) || !namesOverlap(l.Names, w.names) {
+			if norm(l.Item) != norm(w.item) || !namesOverlap(l.Names, w.names, resolve) {
 				continue
 			}
 			from := l.Qty
@@ -165,7 +183,7 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 	}
 
 	for k, group := range groups {
-		if _, ok := wants[k]; ok {
+		if _, ok := wants[k]; ok || !full {
 			continue
 		}
 		for _, l := range group {
@@ -275,15 +293,38 @@ func newLine(item string, qty int, names []NameQty, by Member) *Line {
 	return l
 }
 
-func namesOverlap(a, b []NameQty) bool {
+func namesOverlap(a, b []NameQty, resolve resolver) bool {
 	for _, x := range a {
 		for _, y := range b {
-			if norm(x.Name) == norm(y.Name) {
+			if sameName(x.Name, y.Name, resolve) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// sameName says whether two written names are the same person: equal, or one
+// a typo of the other ("Marevn", "Marven"): one letter off (two for long
+// names), unless they are two different people the bot knows (Hazem, Hatem).
+func sameName(a, b string, resolve resolver) bool {
+	a, b = norm(a), norm(b)
+	if a == b {
+		return true
+	}
+	n := min(len([]rune(a)), len([]rune(b)))
+	limit := 0
+	switch {
+	case n >= 7:
+		limit = 2
+	case n >= 4:
+		limit = 1
+	}
+	if limit == 0 || typoDistance(a, b) > limit {
+		return false
+	}
+	ia, ib := resolve(a), resolve(b)
+	return ia == "" || ib == "" || ia == ib
 }
 
 func cleanNames(in []NameQty) []NameQty {

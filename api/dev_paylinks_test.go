@@ -40,7 +40,7 @@ func TestDevFlowPayLinks(t *testing.T) {
 	}
 
 	// Steps 19-21: islam closes, prices, total: the split has no link yet.
-	as("as islam: khalas, I'm ordering now", &Interpretation{Intent: IntentClose, Confident: true})
+	as("as islam: khalas, I'm ordering now", nil) // read without the LLM
 	as("as islam: 1 is 85, 2 is 15, 3 is 80, 4 is 120, 5 is 110, 6 is 150", &Interpretation{Intent: IntentSetPrices, Confident: true, Prices: []Price{
 		{1, 85}, {2, 15}, {3, 80}, {4, 120}, {5, 110}, {6, 150}}})
 	as("as islam: total 900 delivery 25", &Interpretation{Intent: IntentSetTotal, Confident: true, Total: 900, Delivery: 25})

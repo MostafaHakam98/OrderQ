@@ -34,7 +34,7 @@ func TestPrivateMessageGetsHelp(t *testing.T) {
 	h := newHarness(t)
 	h.say(ali, nil, func(m *Message) { m.ChatID, m.Private, m.Text = "ali", true, "hi" })
 	if len(h.msg.sent) != 1 || h.msg.sent[0].chat != "ali" ||
-		!strings.Contains(h.msg.sent[0].text, "OrderQ collects your group's food order") {
+		!strings.Contains(h.msg.sent[0].text, "OrderQ in 3 lines") {
 		t.Fatalf("sent %v", h.msg.sent)
 	}
 	if len(h.llm.calls) != 0 {

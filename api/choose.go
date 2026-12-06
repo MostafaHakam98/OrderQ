@@ -28,6 +28,10 @@ type pendingChoice struct {
 // askWhichOrder posts the numbered list of orders m could be for, and keeps
 // resume to handle m once its sender picks one.
 func (svc *Service) askWhichOrder(ctx context.Context, m Message, kind string, orders []*Order, resume func(context.Context, *Order)) {
+	if m.quiet {
+		svc.log.Debug("not asking which order, quietly", "kind", kind, "candidates", len(orders))
+		return
+	}
 	p := &pendingChoice{msg: m, kind: kind, orders: orders, resume: resume, created: svc.now()}
 	id, err := svc.msg.SendText(ctx, p.msg.ChatID, choiceText(p, svc.loc, ""))
 	if err != nil {

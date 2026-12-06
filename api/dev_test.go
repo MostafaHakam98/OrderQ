@@ -29,7 +29,7 @@ func TestDevFlow(t *testing.T) {
 	if h.msg.reactions[id] != ReactHuh {
 		t.Fatal("david closed islam's order")
 	}
-	as("as islam: close it, I'm ordering", &Interpretation{Intent: IntentClose, Confident: true})
+	as("as islam: close it, I'm ordering", nil) // read without the LLM
 	summary := h.msg.sent[len(h.msg.sent)-1].text
 	if !strings.Contains(summary, "(6 people)") || !strings.Contains(summary, "sauce gebna 2→1 (by david)") || !strings.Contains(summary, "10. 1x pepsi (yasmina)") {
 		t.Fatalf("summary:\n%s", summary)

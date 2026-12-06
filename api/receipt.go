@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -57,8 +58,26 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	if !r.IsReceipt {
 		return
 	}
+	if r.OtherRestaurant {
+		svc.log.Info("receipt from another restaurant, ignored", "order", o.ref())
+		return
+	}
 
 	prices, notes, official, err := matchReceipt(lines, r)
+	if left := unlisted(lines, r); err != nil && left != nil {
+		// Everything in the chat is on the receipt, plus things the person
+		// ordering got without writing them: those are theirs.
+		before, unlistedBefore := slices.Clone(o.Lines), o.Unlisted
+		var r2 Receipt
+		var lines2 []*combinedLine
+		lines2, r2 = o.addUnlisted(r, left)
+		if prices, notes, official, err = matchReceipt(lines2, r2); err != nil {
+			o.Lines, o.Unlisted = before, unlistedBefore
+		} else {
+			lines = lines2
+			svc.log.Info("receipt items not in the chat put on the initiator", "order", o.ref(), "items", len(o.Unlisted))
+		}
+	}
 	if err != nil {
 		// Said out loud, not only as 🤔: the photo may be far up the chat, and
 		// people need to know the receipt wasn't used.
@@ -117,14 +136,11 @@ func (svc *Service) inOrder(o *Order, id string) bool {
 	return false
 }
 
-// matchReceipt assigns receipt units to order units: every order unit to
-// exactly one receipt unit, every receipt unit used once. Same-item
-// candidates are used first; substitutions only for what is left. It returns
-// unit prices per order line, substitution notes, and the official name of
-// each line matched entirely to one same receipt item (safe to learn).
-func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[string]string, error) {
+// receiptFlow matches order units to receipt units: same items first, then
+// substitutions.
+func receiptFlow(lines []*combinedLine, r Receipt) (*flow, error) {
 	if len(r.Items) == 0 || r.Total <= 0 {
-		return nil, nil, nil, fmt.Errorf("I couldn't read the items and the total")
+		return nil, fmt.Errorf("I couldn't read the items and the total")
 	}
 	need := make([]int, len(lines))
 	for i, c := range lines {
@@ -133,7 +149,7 @@ func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[str
 	have := make([]int, len(r.Items))
 	for j, it := range r.Items {
 		if it.Qty <= 0 {
-			return nil, nil, nil, fmt.Errorf("%s has no quantity", it.Official())
+			return nil, fmt.Errorf("%s has no quantity", it.Official())
 		}
 		have[j] = it.Qty
 	}
@@ -149,6 +165,74 @@ func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[str
 			}
 		}
 		f.run()
+	}
+	return f, nil
+}
+
+// unlisted is how many units of each receipt item are left over when every
+// order line was found on the receipt: what the person ordering added without
+// writing it in the chat. It is nil if an order line is missing from the
+// receipt, or nothing is left over.
+func unlisted(lines []*combinedLine, r Receipt) []int {
+	f, err := receiptFlow(lines, r)
+	if err != nil {
+		return nil
+	}
+	for i, c := range lines {
+		if f.matched(i) != c.Qty {
+			return nil
+		}
+	}
+	left, any := make([]int, len(r.Items)), false
+	for j, it := range r.Items {
+		left[j] = it.Qty - f.used(j)
+		any = any || left[j] > 0
+	}
+	if !any {
+		return nil
+	}
+	return left
+}
+
+// addUnlisted puts the left-over receipt items on o's initiator, as lines
+// matched to those items, and returns o's new lines and the receipt with
+// the matching candidates. It records them in o.Unlisted for the split.
+func (o *Order) addUnlisted(r Receipt, left []int) ([]*combinedLine, Receipt) {
+	initiator := Member{ID: o.InitiatorID, Name: o.InitiatorName}
+	o.Unlisted = nil
+	var added []string
+	for j, n := range left {
+		if n > 0 {
+			name := r.Items[j].Official()
+			o.Lines = append(o.Lines, newLine(name, n, nil, initiator))
+			o.Unlisted = append(o.Unlisted, fmt.Sprintf("%dx %s", n, name))
+			added = append(added, norm(name))
+		}
+	}
+	lines := o.combined()
+	r.Candidates = slices.Clone(r.Candidates)
+	for j, n := range left {
+		if n == 0 {
+			continue
+		}
+		for _, c := range lines {
+			if c.key == norm(r.Items[j].Official()) {
+				r.Candidates = append(r.Candidates, Candidate{OrderLine: c.N, ReceiptItem: j + 1, SameItem: true})
+			}
+		}
+	}
+	return lines, r
+}
+
+// matchReceipt assigns receipt units to order units: every order unit to
+// exactly one receipt unit, every receipt unit used once. Same-item
+// candidates are used first; substitutions only for what is left. It returns
+// unit prices per order line, substitution notes, and the official name of
+// each line matched entirely to one same receipt item (safe to learn).
+func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[string]string, error) {
+	f, err := receiptFlow(lines, r)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	var problems []string

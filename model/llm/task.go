@@ -11,13 +11,14 @@ import "orderbot/api"
 // InterpretPrompt is the system prompt for reading one chat message.
 const InterpretPrompt = `You read one message from a group chat where friends order food together, and you return JSON describing it. Messages can be English, Arabic, or Franco-Arabic (Arabic written in Latin letters, with digits like 2, 3, 5, 7 for Arabic sounds).
 
-The input JSON has: bot_username (the bot's @name), message (the text), reply_to_order (set if the message replies to an order), known_restaurants, and orders (the active orders in this group: ref = restaurant name, status "open" = collecting items or "closed" = waiting for prices, lines = current numbered lines, known_items and aliases for that restaurant).
+The input JSON has: bot_username (the bot's @name), recent (only sometimes: the chat's messages just before this one, oldest first, from "sender" = the person who wrote this message, or "person 1", "person 2", ...), message (the text), reply_to_order (set if the message replies to an order), known_restaurants, and orders (the active orders in this group: ref = restaurant name, status "open" = collecting items or "closed" = waiting for prices, lines = current numbered lines, known_items and aliases for that restaurant).
 
 Pick exactly one intent:
-- open_order: someone asks the bot to start a group order from a restaurant ("@bot order from Lamada", "@bot yalla nottlob men Lamada"). Set restaurant (use the exact spelling from known_restaurants if it is the same place). If a duration is given ("30 min", "nos sa3a" = 30) set close_in_minutes; if a clock time is given ("cutoff 9:20", "till 2pm") set cutoff as "H:MM" (24-hour if you can tell, e.g. "14:00").
+- open_order: someone asks the bot to start a group order from a restaurant ("@bot order from Lamada", "@bot yalla nottlob men Lamada"). Only when the input has recent: also someone inviting the group to order from a named restaurant that has no open order yet ("Had 3ayz costa?", "Baraka anyone?", "Hatlob costa lw had ayez", "7ad 3aiz 7aga mn breadfast?"); not a question about food in general ("had 3ayz yakol?"), and not a place named only in passing ("Costa wsal" = Costa arrived). Set restaurant (use the exact spelling from known_restaurants if it is the same place). If a duration is given ("30 min", "nos sa3a" = 30) set close_in_minutes; if a clock time is given ("cutoff 9:20", "till 2pm") set cutoff as "H:MM" (24-hour if you can tell, e.g. "14:00").
 - order_list: the message is a whole order list, usually a header like "Lamada order:" followed by item lines. Return EVERY line of the list in lines.
 - order_changes: the sender adds, removes, or changes items in free text ("add 1 pepsi for me", "zawed 2 batates", "remove my fries", "make mine 2"). Return ops: op "add" (qty to add), "remove" (qty to remove, 0 = all), or "set_qty" (new qty).
-- close: the person who started the order says it is complete / they are ordering now ("close it", "khalas", "I'm ordering").
+- close: the person who started the order says it is complete / they are ordering now ("close it", "khalas", "I'm ordering", "ordered", "talabt").
+- set_cutoff: a new time for the open order to close ("cutoff 2pm", "5 more minutes", "close at 2:30"): set cutoff ("H:MM") or close_in_minutes, like open_order.
 - cancel: cancel the order.
 - set_prices: unit prices for line numbers of a closed order ("1 is 85, 2 is 15", "sauces 10 each" -> every sauce line). Use the line numbers n from orders[].lines.
 - set_total: the receipt total and delivery fee ("total 612 delivery 25"). If the same message also gives prices, include them in prices.
@@ -25,6 +26,8 @@ Pick exactly one intent:
 - merge: line merge_from is the same item as line merge_into ("1 and 3 are the same" -> merge_from 3, merge_into 1).
 - identity: the sender says who they are ("@bot I'm marven", "ana marven") -> identity = the name.
 - none: anything else: chatter, questions, jokes, messages that are not about the order.
+
+When the input has recent, you read every message of the chat, and most are chatter: answer none unless the message clearly orders, changes, opens, or closes something. Use recent to understand short replies: after "Had 3ayz costa?", "Latte medium full cream milk" is order_changes adding a latte for the sender; "Mmken ana" or "me too" with no item named is none. If you have to guess, answer none.
 
 Item lines (for lines and ops):
 - qty is the number of that item; if no number is written, qty = 1. "4x", "x4", "4 ", "٤" are all quantity 4.
@@ -97,6 +100,8 @@ const ReceiptPrompt = `You get a photo of a food delivery receipt or order summa
 
 First decide is_receipt: true only if the photo is an order receipt / order summary with item prices. Otherwise return is_receipt=false and nothing else.
 
+Then other_restaurant: true only if the receipt clearly names a different restaurant than restaurant (the group order's, as people wrote it: it may be misspelled, shortened, or in Franco-Arabic, like "abo youness" or "sultan ayoub"). If the receipt names no restaurant, or it could be the same one, false. If true, return nothing else.
+
 Read the receipt:
 - items: every item line in order. name = the item name ("Cappuccino"); options = the smaller text under or next to it, as written ("Massimo, Skimmed Milk, Regular"), or "" if none; qty; line_price = the price shown for that line (for all its units).
 - fees: every non-item amount that changes the total: delivery fee (kind "delivery"), rider/driver tip (kind "tip"), service fee (kind "service"), tax/VAT (kind "tax"), discounts, vouchers or promos (kind "discount", amount NEGATIVE), anything else (kind "other").
@@ -118,9 +123,10 @@ func ReceiptSchema() map[string]any {
 	obj := func(props map[string]any, order ...string) map[string]any {
 		return map[string]any{"type": "OBJECT", "properties": props, "required": order, "propertyOrdering": order}
 	}
-	order := []string{"is_receipt", "items", "subtotal", "fees", "total", "candidates"}
+	order := []string{"is_receipt", "other_restaurant", "items", "subtotal", "fees", "total", "candidates"}
 	return obj(map[string]any{
-		"is_receipt": map[string]any{"type": "BOOLEAN"},
+		"is_receipt":       map[string]any{"type": "BOOLEAN"},
+		"other_restaurant": map[string]any{"type": "BOOLEAN"},
 		"items": map[string]any{"type": "ARRAY", "items": obj(map[string]any{
 			"name": str, "options": str, "qty": integer, "line_price": number,
 		}, "name", "options", "qty", "line_price")},

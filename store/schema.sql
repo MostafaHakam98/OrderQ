@@ -55,3 +55,11 @@ CREATE TABLE IF NOT EXISTS introduced (
     chat_id TEXT PRIMARY KEY,
     at      INTEGER NOT NULL
 );
+
+-- Per person: which ordering tips the bot sent them privately, so each is sent once.
+CREATE TABLE IF NOT EXISTS tips (
+    account_id TEXT    NOT NULL,
+    tip        TEXT    NOT NULL,
+    at         INTEGER NOT NULL,
+    PRIMARY KEY (account_id, tip)
+);

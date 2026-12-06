@@ -16,19 +16,15 @@ func (svc *Service) introText() string {
 		Name, svc.username)
 }
 
-// helpText answers any private message.
+// helpText answers any private message: the few rules that make orders work
+// (docs/how-to-order.md is the long version).
 func (svc *Service) helpText() string {
-	return fmt.Sprintf(`%[1]s collects your group's food order and splits the bill.
+	return fmt.Sprintf(`%s in 3 lines:
+1. Start: "Order baraka cutoff 2pm"
+2. One item per line, quantity first: "2x 3 strips spicy (hakam, david)"
+3. Different options, different lines: "1x 5 strips (hossam)" and "1x 5 strips spicy (hussein)"
 
-• Start an order: post a list with a cutoff, e.g. "Costa order cutoff 9:20:" and the items below it, or "@%[2]s order from Lamada, close in 30 min"
-• Change your items: "add 1 pepsi for me", "remove my fries", "2 batates for omar"
-• Close it: the person who started the order says "close it, I'm ordering"
-• Split the bill: post a photo of the receipt
-• Mark yourself paid: react 👍 to the split or to a reminder
-• Link your name: "@%[2]s I'm marven"
-• Save your InstaPay link: post your ipn.eg link
-
-Unpaid shares get one reminder a day. English, Arabic and Franco all work.`, Name, svc.username)
+Repost the list as usual, or just send your own items. 🔒 closes it, 👍 on the split means paid.`, Name)
 }
 
 // introduce posts the intro in a group the bot hasn't introduced itself in.

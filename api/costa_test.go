@@ -21,7 +21,7 @@ var costaLists = []string{
 // where a name may carry its count ("Aloush 2"). It shares no code with the
 // bot's own list parser, so it can't hide a mistake there.
 func fakeListReader(c Context) Interpretation {
-	line := regexp.MustCompile(`^[-•\s\x{2060}]*(?:(\d+)\s*[x×]\s*)?(.*?)[\s.]*(?:\(([^()]*)\))?[\s.]*$`)
+	line := regexp.MustCompile(`^[-•\s\x{2060}]*(?:(\d+)\s*[x×*]\s*)?(.*?)[\s.]*(?:\(([^()]*)\))?[\s.]*$`)
 	in := Interpretation{Intent: IntentOrderList, Confident: true}
 	for _, raw := range strings.Split(c.Message, "\n")[1:] {
 		m := line.FindStringSubmatch(strings.TrimSpace(raw))
@@ -119,8 +119,8 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 		t.Fatal("chatter went to the LLM")
 	}
 
-	// 9:20: the cutoff closes it.
-	h.now = time.Date(2026, 12, 3, 9, 20, 0, 0, loc)
+	// Hakam doesn't close it: it closes by itself, closeGrace after the 9:20 cutoff.
+	h.now = time.Date(2026, 12, 3, 9, 50, 0, 0, loc)
 	h.b.Tick(context.Background())
 	if o.Status != StatusClosed {
 		t.Fatal("not closed at the cutoff")
@@ -186,14 +186,14 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	o := h.b.orders[0]
 	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
 
-	r := costaReceipt() // has 9 items; this order has only 3 (2x massimo skimmed, 1x cappuccino M)
-	r.Candidates = []Candidate{r.Candidates[0], r.Candidates[2]}
+	r := costaReceipt()                         // has 9 items; this order has only 3 (2x massimo skimmed, 1x cappuccino M)
+	r.Candidates = []Candidate{r.Candidates[0]} // and the cappuccino M isn't found
 	h.llm.receipt = r
 	id := h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
-	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed {
+	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed || len(o.Lines) != 2 {
 		t.Fatal("mismatched receipt was applied")
 	}
-	if why := h.why(id); !strings.Contains(why, "isn't in the order") {
+	if why := h.why(id); !strings.Contains(why, "in the order but I found 0x") {
 		t.Fatalf("reason: %s", why)
 	}
 	if aliases := h.b.menu("Costa").aliases; len(aliases) != 0 {
@@ -204,6 +204,37 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	id = h.say(Member{ID: "77", Name: "Stranger"}, nil, func(m *Message) { m.ImageID = "jpeg" })
 	if _, reacted := h.msg.reactions[id]; reacted || h.llm.receipts != 1 {
 		t.Fatal("stranger's photo was processed")
+	}
+}
+
+// Costa on 22/11 in the real group: the receipt has everything written in the
+// chat, plus what the person ordering got without writing it. That is put on
+// them, and the split says so.
+func TestReceiptItemsNotInTheChat(t *testing.T) {
+	h := newHarness(t)
+	h.llm.fn = fakeListReader
+	h.say(islam, nil, func(m *Message) { m.Text = costaLists[0] })
+	o := h.b.orders[0]
+	h.say(islam, nil, text("🔒"))
+
+	r := costaReceipt()
+	r.Candidates = []Candidate{r.Candidates[0], r.Candidates[2]} // the chat's 2 lines; 6 more items on the receipt
+	h.llm.receipt = r
+	id := h.say(ali, nil, func(m *Message) { m.ImageID = "jpeg"; m.ReplyToMsgID = o.StartMsgID })
+	if h.msg.reactions[id] != ReactOK || o.Status != StatusSplit {
+		t.Fatalf("receipt: %q %s %s", h.msg.reactions[id], o.Status, h.why(id))
+	}
+	split := h.msg.sent[len(h.msg.sent)-1].text
+	if !strings.Contains(split, "Not in the chat, put on Islam Ahmed:\n- 1x Cappuccino (Massimo, Coconut Milk, Regular)") ||
+		!strings.Contains(split, "Classic Corto") {
+		t.Fatalf("split:\n%s", split)
+	}
+	var total int64
+	for _, s := range o.Shares {
+		total += s.Amount
+	}
+	if total != o.Total {
+		t.Fatalf("shares add up to %d, total %d", total, o.Total)
 	}
 }
 
@@ -218,10 +249,10 @@ func TestDefaultCutoff(t *testing.T) {
 	h.say(omar, nil, func(m *Message) { m.Text = "Koshary order:\n- 1x koshary kebir (omar)" })
 	lamada, koshary := h.b.orders[0], h.b.orders[1]
 
-	h.now = h.now.Add(19*time.Minute + 59*time.Second)
+	h.now = h.now.Add(19*time.Minute + 59*time.Second + closeGrace)
 	h.b.Tick(context.Background())
 	if lamada.Status != StatusOpen {
-		t.Fatal("closed before 30 minutes")
+		t.Fatal("closed before 30 minutes and the grace")
 	}
 	h.now = h.now.Add(time.Second)
 	h.b.Tick(context.Background())
@@ -238,7 +269,7 @@ func TestDefaultCutoff(t *testing.T) {
 	h.b.defaultCutoff = 45 * time.Minute
 	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Costa"}, mention)
 	costa := h.b.orders[2]
-	h.now = h.now.Add(44 * time.Minute)
+	h.now = h.now.Add(44*time.Minute + closeGrace)
 	h.b.Tick(context.Background())
 	if costa.Status != StatusOpen {
 		t.Fatal("ignored the configured default")

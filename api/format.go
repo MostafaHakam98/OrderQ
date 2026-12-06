@@ -3,23 +3,54 @@ package api
 import (
 	"fmt"
 	"strings"
+	"time"
 )
+
+// people counts who is in o.
+func people(o *Order, resolve resolver) int {
+	seen := map[string]bool{}
+	for _, l := range o.Lines {
+		if len(l.Names) == 0 {
+			seen[personKey(l.OwnerID, l.OwnerName)] = true
+		}
+		for _, n := range l.Names {
+			seen[personKey(resolve(n.Name), n.Name)] = true
+		}
+	}
+	return len(seen)
+}
+
+func writeLines(sb *strings.Builder, o *Order) {
+	for _, c := range o.combined() {
+		fmt.Fprintf(sb, "%d. %dx %s (%s)\n", c.N, c.Qty, c.Item, strings.Join(c.who, "; "))
+	}
+}
+
+// listFooter ends the running list. parseList drops it when someone copies
+// the list to repost it.
+const listFooter = "Copy this, add yourself and post it, or just send your own items."
+
+// listText is the running list of an open order, written the way people
+// should write lists, so whoever copies it to add themselves copies that:
+// a header, one item per line, quantity first, options in the item.
+func listText(o *Order, loc *time.Location) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Order %s cutoff %s\n", o.Restaurant, o.ClosesAt.In(loc).Format("15:04"))
+	for _, c := range o.combined() {
+		var who []string
+		for _, l := range c.lines {
+			who = append(who, l.who())
+		}
+		fmt.Fprintf(&sb, "- %dx %s (%s)\n", c.Qty, c.Item, strings.Join(who, ", "))
+	}
+	sb.WriteString("\n" + listFooter)
+	return sb.String()
+}
 
 func summaryText(o *Order, resolve resolver) string {
 	var sb strings.Builder
-	people := map[string]bool{}
-	for _, l := range o.Lines {
-		if len(l.Names) == 0 {
-			people[personKey(l.OwnerID, l.OwnerName)] = true
-		}
-		for _, n := range l.Names {
-			people[personKey(resolve(n.Name), n.Name)] = true
-		}
-	}
-	fmt.Fprintf(&sb, "%s order closed (%d people)\n", o.Restaurant, len(people))
-	for _, c := range o.combined() {
-		fmt.Fprintf(&sb, "%d. %dx %s (%s)\n", c.N, c.Qty, c.Item, strings.Join(c.who, "; "))
-	}
+	fmt.Fprintf(&sb, "%s order closed (%d people)\n", o.Restaurant, people(o, resolve))
+	writeLines(&sb, o)
 	if len(o.Edits) > 0 {
 		sb.WriteString("\nChanged by someone else:\n")
 		for _, e := range o.Edits {
@@ -53,6 +84,12 @@ func splitText(o *Order, payLink string) string {
 			sb.WriteString(" (paid)")
 		}
 		sb.WriteString("\n")
+	}
+	if len(o.Unlisted) > 0 {
+		fmt.Fprintf(&sb, "\nNot in the chat, put on %s:\n", o.InitiatorName)
+		for _, n := range o.Unlisted {
+			fmt.Fprintf(&sb, "- %s\n", n)
+		}
 	}
 	if len(o.Notes) > 0 {
 		sb.WriteString("\nNot as ordered:\n")

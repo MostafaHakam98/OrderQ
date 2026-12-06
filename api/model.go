@@ -20,11 +20,14 @@ type ReceiptContext struct {
 
 // Receipt is the LLM's reading of a receipt photo and its match to the order.
 type Receipt struct {
-	IsReceipt bool          `json:"is_receipt"`
-	Items     []ReceiptItem `json:"items"`
-	Subtotal  float64       `json:"subtotal"`
-	Fees      []Fee         `json:"fees"`
-	Total     float64       `json:"total"`
+	IsReceipt bool `json:"is_receipt"`
+	// OtherRestaurant: the receipt is clearly from another restaurant than
+	// the order's (a photo from someone who is in two orders).
+	OtherRestaurant bool          `json:"other_restaurant"`
+	Items           []ReceiptItem `json:"items"`
+	Subtotal        float64       `json:"subtotal"`
+	Fees            []Fee         `json:"fees"`
+	Total           float64       `json:"total"`
 	// Candidates says which receipt items each order line could be. Code
 	// distributes the quantities, so the LLM never has to count.
 	Candidates []Candidate `json:"candidates"`
@@ -64,11 +67,21 @@ type Candidate struct {
 
 // Context is what the LLM sees. It never contains account names of senders.
 type Context struct {
-	BotUsername      string         `json:"bot_username"`
+	BotUsername string `json:"bot_username"`
+	// Recent are the chat's messages before this one, oldest first; only
+	// when the bot reads every message (Config.ReadAll).
+	Recent           []ChatLine     `json:"recent,omitempty"`
 	Message          string         `json:"message"`
 	ReplyToOrder     string         `json:"reply_to_order,omitempty"`
 	KnownRestaurants []string       `json:"known_restaurants,omitempty"`
 	Orders           []OrderContext `json:"orders,omitempty"`
+}
+
+// ChatLine is an earlier message. From is "sender" for the sender of the
+// message being read, else "person 1", "person 2", ...: never account names.
+type ChatLine struct {
+	From string `json:"from"`
+	Text string `json:"text"`
 }
 
 // OrderContext describes one active order to the LLM.
@@ -115,6 +128,7 @@ const (
 	IntentOrderList    = "order_list"
 	IntentOrderChanges = "order_changes"
 	IntentClose        = "close"
+	IntentSetCutoff    = "set_cutoff"
 	IntentCancel       = "cancel"
 	IntentSetPrices    = "set_prices"
 	IntentSetTotal     = "set_total"
@@ -125,7 +139,7 @@ const (
 
 // Intents lists every intent, for the LLM schema.
 var Intents = []string{IntentNone, IntentOpenOrder, IntentOrderList, IntentOrderChanges, IntentClose,
-	IntentCancel, IntentSetPrices, IntentSetTotal, IntentRename, IntentMerge, IntentIdentity}
+	IntentSetCutoff, IntentCancel, IntentSetPrices, IntentSetTotal, IntentRename, IntentMerge, IntentIdentity}
 
 // ItemLine is a line of a full order list.
 type ItemLine struct {

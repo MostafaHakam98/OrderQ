@@ -40,6 +40,11 @@ type Config struct {
 	// "as ali: add 1 pepsi" is handled as if Ali sent "add 1 pepsi", and
 	// "as ali: paid" / "as ali: unpaid" act like Ali's 👍 on the latest split.
 	DevImpersonate bool
+	// ReadAll sends every group message to the model, with the messages
+	// before it, instead of only those that look like orders. Only for a
+	// model that runs locally (main checks), since it sees all chatter.
+	// The bot stays silent about messages it wasn't sure of.
+	ReadAll bool
 	// DefaultCutoff closes orders that were opened without a cutoff time
 	// this long after opening (required).
 	DefaultCutoff time.Duration
@@ -67,6 +72,8 @@ type Service struct {
 	reasons       map[string]string            // chat/msg -> why the bot reacted 🤔
 	pending       map[string]*pendingChoice    // chat/question msg -> message waiting for "which order?"
 	introduced    map[string]bool              // chats the bot has introduced itself in
+	readAll       bool
+	recent        map[string][]recentLine // chat -> latest messages, for ReadAll (memory only)
 	nextReminder  time.Time
 }
 
@@ -75,7 +82,7 @@ func New(c Config) (*Service, error) {
 	svc := &Service{msg: c.Chat, llm: c.Model, st: c.Store, username: c.BotUsername, loc: c.Location,
 		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate, defaultCutoff: c.DefaultCutoff,
 		members: map[string]map[string]Member{}, oriented: map[string]time.Time{}, reasons: map[string]string{}, pending: map[string]*pendingChoice{},
-		introduced: map[string]bool{}}
+		introduced: map[string]bool{}, readAll: c.ReadAll, recent: map[string][]recentLine{}}
 	if svc.loc == nil || svc.defaultCutoff <= 0 {
 		return nil, fmt.Errorf("api: Config needs a Location and a DefaultCutoff")
 	}
@@ -149,6 +156,7 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 		return
 	}
 	svc.remember(m.ChatID, m.From)
+	recent := svc.addRecent(m)
 
 	text := strings.TrimSpace(m.Text)
 	if text == "?" && m.ReplyToMsgID != "" {
@@ -167,6 +175,9 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 	if svc.handleInstapay(ctx, m) {
 		return
 	}
+	if svc.handleCutoff(ctx, m) || svc.handleCloseWords(ctx, m) || svc.handleListRequest(ctx, m) {
+		return
+	}
 	if m.ImageID != "" {
 		svc.handleImage(ctx, m, nil)
 		return
@@ -179,14 +190,18 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 	if text == "" {
 		return
 	}
-	if !m.MentionsBot && !m.ReplyToBot {
-		if len(active) == 0 || !looksLikeOrder(text, svc.activeItems(active)) {
-			svc.log.Debug("ignored: chatter", "active_orders", len(active))
-			return // chatter: not worth an LLM call
-		}
+	c := svc.context(m, active)
+	switch {
+	case m.MentionsBot || m.ReplyToBot:
+	case svc.readAll:
+		m.quiet = true
+		c.Recent = recent
+	case len(active) == 0 || !looksLikeOrder(text, svc.activeItems(active)):
+		svc.log.Debug("ignored: chatter", "active_orders", len(active))
+		return // chatter: not worth an LLM call
 	}
 
-	if in, ok := svc.interpret(ctx, m, svc.context(m, active)); ok {
+	if in, ok := svc.interpret(ctx, m, c); ok {
 		svc.apply(ctx, m, in, active, nil)
 	}
 }
@@ -194,10 +209,19 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 // interpret asks the model what m means, given c. If the model can't answer,
 // it tells the sender and returns false.
 func (svc *Service) interpret(ctx context.Context, m Message, c Context) (in Interpretation, ok bool) {
-	took, err := svc.think(ctx, m.ChatID, func() (err error) {
+	call := func() (err error) {
 		in, err = svc.llm.Interpret(ctx, c)
 		return err
-	})
+	}
+	var took time.Duration
+	var err error
+	if m.quiet { // no "typing…" for every message
+		started := time.Now()
+		err = call()
+		took = time.Since(started).Round(100 * time.Millisecond)
+	} else {
+		took, err = svc.think(ctx, m.ChatID, call)
+	}
 	if err != nil {
 		svc.log.Error("llm failed", "took", took, "impact", "message not handled, sender saw 🤔", "err", err)
 		svc.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
@@ -282,8 +306,13 @@ func (svc *Service) failLoud(ctx context.Context, m Message, why string) {
 	svc.send(ctx, m.ChatID, why)
 }
 
-// fail reacts 🤔 and remembers why, for a "?" reply.
+// fail reacts 🤔 and remembers why, for a "?" reply. For a quiet message it
+// only logs.
 func (svc *Service) fail(ctx context.Context, m Message, why string) {
+	if m.quiet {
+		svc.log.Debug("not applied, quietly", "why", why)
+		return
+	}
 	svc.log.Warn("not applied", "why", why)
 	svc.reason(m, why)
 	svc.react(ctx, m.ChatID, m.MsgID, ReactHuh)

@@ -23,7 +23,7 @@ func (svc *Service) Tick(ctx context.Context) {
 	now := svc.now()
 
 	for _, o := range svc.orders {
-		if o.Status != StatusOpen || now.Before(o.ClosesAt) {
+		if o.Status != StatusOpen || now.Before(o.ClosesAt.Add(closeGrace)) {
 			continue
 		}
 		if len(o.Lines) == 0 {

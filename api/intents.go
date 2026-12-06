@@ -12,6 +12,8 @@ import (
 // which orders, and what it does.
 type intentRule struct {
 	initiatorOnly bool
+	// lateEdit: also allowed on a closed order that takesEdits.
+	lateEdit bool
 	// routeTo is the status of the orders a message with this intent goes
 	// to when it doesn't say which order ("" = any active order).
 	routeTo string
@@ -22,9 +24,10 @@ type intentRule struct {
 }
 
 var intentRules = map[string]intentRule{
-	IntentOrderList:    {routeTo: StatusOpen, allowed: isOpen, refusal: alreadyClosed, run: (*Service).mergeOrderList},
-	IntentOrderChanges: {routeTo: StatusOpen, allowed: isOpen, refusal: alreadyClosed, run: (*Service).changeOrder},
+	IntentOrderList:    {routeTo: StatusOpen, lateEdit: true, allowed: isOpen, refusal: alreadyClosed, run: (*Service).mergeOrderList},
+	IntentOrderChanges: {routeTo: StatusOpen, lateEdit: true, allowed: isOpen, refusal: alreadyClosed, run: (*Service).changeOrder},
 	IntentClose:        {initiatorOnly: true, routeTo: StatusOpen, allowed: isOpen, refusal: alreadyClosed, run: (*Service).closeOrder},
+	IntentSetCutoff:    {routeTo: StatusOpen, allowed: isOpen, refusal: alreadyClosed, run: (*Service).setCutoff},
 	IntentCancel: {initiatorOnly: true, allowed: isActive, run: (*Service).cancelOrder,
 		refusal: func(*Order) string { return "That order can't be cancelled any more." }},
 	IntentRename:    {initiatorOnly: true, allowed: isActive, refusal: splitPosted, run: (*Service).renameLine},
@@ -41,6 +44,30 @@ var (
 
 func isOpen(o *Order) bool { return o.Status == StatusOpen }
 
+// stale says o closed over an hour ago and still waits for prices: a list or
+// change now is for another order the bot didn't see, not a late one.
+func stale(o *Order, now time.Time) bool {
+	return o.Status == StatusClosed && now.Sub(o.ClosedAt) > time.Hour
+}
+
+// lateEdits is how long after an order closes others can still fix their
+// lines: "Ha order now" often comes just before the final list, and someone
+// says "Wait" right after.
+const lateEdits = 10 * time.Minute
+
+// takesEdits says whether m's sender can still change o's lines: while it is
+// open, and once closed until it is priced, its initiator (who posts the
+// final list) until it is stale, and others for lateEdits.
+func (svc *Service) takesEdits(o *Order, m Message) bool {
+	if isOpen(o) {
+		return true
+	}
+	if o.Status != StatusClosed || len(o.Prices) > 0 || o.Total > 0 || stale(o, svc.now()) {
+		return false
+	}
+	return m.From.ID == o.InitiatorID || svc.now().Sub(o.ClosedAt) < lateEdits
+}
+
 func alreadyClosed(o *Order) string {
 	return fmt.Sprintf("The %s order is already closed.", o.Restaurant)
 }
@@ -54,9 +81,11 @@ func (svc *Service) apply(ctx context.Context, m Message, in Interpretation, act
 	case in.Intent == IntentNone || in.Intent == "":
 		svc.log.Debug("nothing to do", "intent", in.Intent)
 		return
-	case in.Intent == IntentOpenOrder && !m.MentionsBot && !m.ReplyToBot:
-		// Opening needs a mention, so chatter about food never opens an order.
-		svc.fail(ctx, m, fmt.Sprintf("To start an order, mention me (\"@%s order from Lamada\") or send the list (\"Lamada order:\" and the items below it).", svc.username))
+	case in.Intent == IntentOpenOrder && !m.MentionsBot && !m.ReplyToBot && !svc.readAll:
+		// Opening needs a mention or a header, so "Had 3ayz costa?" never
+		// opens an order; it's an invitation to people, so no 🤔 either.
+		// (Reading every message, the model can tell an invitation from chatter.)
+		svc.log.Debug("open without a mention, ignored", "restaurant", in.Restaurant)
 		return
 	case !in.Confident:
 		svc.fail(ctx, m, "I wasn't sure what you meant, so I didn't change anything.")
@@ -79,7 +108,12 @@ func (svc *Service) apply(ctx context.Context, m Message, in Interpretation, act
 	case o == nil:
 	case rule.initiatorOnly && m.From.ID != o.InitiatorID:
 		svc.fail(ctx, m, fmt.Sprintf("Only %s, who started the %s order, can do that.", o.InitiatorName, o.Restaurant))
-	case !rule.allowed(o):
+	case !rule.allowed(o) && !(rule.lateEdit && svc.takesEdits(o, m)):
+		if stale(o, svc.now()) && byReply(m, []*Order{o}) == nil && !m.MentionsBot && !m.ReplyToBot {
+			// Closed long ago and not named: the message is about something else.
+			svc.log.Debug("not for an order closed long ago, ignored", "order", o.ref(), "intent", in.Intent)
+			return
+		}
 		svc.fail(ctx, m, rule.refusal(o))
 	default:
 		rule.run(svc, ctx, m, in, o)
@@ -129,7 +163,32 @@ func (svc *Service) mergeOrderList(ctx context.Context, m Message, in Interpreta
 		svc.fail(ctx, m, "I couldn't read any items in that list.")
 		return
 	}
-	svc.mergeLines(ctx, m, o, in.Lines, len(in.Lines))
+	repost := isRepost(o, in.Lines)
+	svc.mergeLines(ctx, m, o, in.Lines, len(in.Lines), repost)
+	kind := listTip(strings.Split(m.Text, "\n"))
+	if kind == "" && repost {
+		kind = tipHeader
+	}
+	svc.tip(ctx, m, kind, o.Restaurant)
+}
+
+// isRepost says whether lines the model read without a header are the whole
+// order reposted (it repeats at least half of o's items, and at least two),
+// rather than someone sending just their own items ("2x 3 strips spicy"),
+// which must not remove anything.
+func isRepost(o *Order, lines []ItemLine) bool {
+	have := o.combined()
+	items := map[string]bool{}
+	for _, c := range have {
+		items[c.key] = true
+	}
+	repeated := map[string]bool{}
+	for _, l := range lines {
+		if k := norm(l.Item); items[k] {
+			repeated[k] = true
+		}
+	}
+	return len(repeated) >= 2 && 2*len(repeated) >= len(have)
 }
 
 // changeOrder applies add / remove / quantity changes to o, all or none.
@@ -146,6 +205,7 @@ func (svc *Service) changeOrder(ctx context.Context, m Message, in Interpretatio
 		}
 	}
 	svc.learnOwnNames(m, written)
+	svc.showOrder(ctx, o)
 	svc.save(o)
 	svc.log.Info("order changed", "order", o.ref(), "ops", len(in.Ops), "lines", len(o.Lines))
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
@@ -157,6 +217,25 @@ func (svc *Service) closeOrder(ctx context.Context, m Message, _ Interpretation,
 		return
 	}
 	svc.close(ctx, o, "initiator")
+}
+
+// setCutoff moves o's cutoff to the time the model read ("cutoff 2pm",
+// "5 more minutes").
+func (svc *Service) setCutoff(ctx context.Context, m Message, in Interpretation, o *Order) {
+	var at time.Time
+	if in.CloseInMinutes > 0 {
+		at = svc.now().Add(time.Duration(in.CloseInMinutes) * time.Minute)
+	} else if w, t := parseWhen(in.Cutoff, svc.now(), svc.loc); w.OK {
+		at = t
+	}
+	if at.IsZero() {
+		svc.fail(ctx, m, "I didn't catch the time.")
+		return
+	}
+	o.ClosesAt = at
+	svc.save(o)
+	svc.log.Info("cutoff set", "order", o.ref(), "closes", at, "via", "llm")
+	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
 func (svc *Service) cancelOrder(ctx context.Context, m Message, _ Interpretation, o *Order) {
@@ -234,7 +313,16 @@ func (svc *Service) open(ctx context.Context, m Message, in Interpretation) {
 		svc.fail(ctx, m, "Which restaurant?")
 		return
 	}
-	o := svc.newOrder(m, svc.canonicalRestaurant(name))
+	name = svc.canonicalRestaurant(name)
+	// A second invitation to the same place is chatter; asking the bot
+	// for a second order on purpose (two people ordering) is allowed.
+	for _, o := range svc.ordersIn(m.ChatID, isOpen) {
+		if m.quiet && norm(o.Restaurant) == norm(name) {
+			svc.fail(ctx, m, fmt.Sprintf("A %s order is already open.", o.Restaurant))
+			return
+		}
+	}
+	o := svc.newOrder(m, name)
 	if in.CloseInMinutes > 0 {
 		o.ClosesAt = o.CreatedAt.Add(time.Duration(in.CloseInMinutes) * time.Minute)
 	} else if h, mi, ok := parseClock(in.Cutoff); ok {
@@ -264,6 +352,42 @@ func (svc *Service) close(ctx context.Context, o *Order, by string) {
 	svc.showSummary(ctx, o)
 	svc.save(o)
 	svc.log.Info("order closed", "order", o.ref(), "by", by, "lines", len(o.Lines), "summary_msg", o.SummaryMsgID)
+}
+
+// showOrder shows o's lines after a change: the running list while it is
+// open, the summary once closed.
+func (svc *Service) showOrder(ctx context.Context, o *Order) {
+	if isOpen(o) {
+		svc.showList(ctx, o, false)
+		return
+	}
+	svc.showSummary(ctx, o)
+}
+
+// listEditable is how long the running list is edited before a fresh one is
+// posted: WhatsApp only lets a message be edited for 15 minutes.
+const listEditable = 14 * time.Minute
+
+// showList updates o's running list, or posts it if there is none, it can't
+// be edited any more, or fresh is set.
+func (svc *Service) showList(ctx context.Context, o *Order, fresh bool) {
+	if len(o.Lines) == 0 {
+		return
+	}
+	text := listText(o, svc.loc)
+	if !fresh && o.ListMsgID != "" && svc.now().Sub(o.ListAt) < listEditable {
+		err := svc.msg.EditText(ctx, o.ChatID, o.ListMsgID, text)
+		if err == nil {
+			return
+		}
+		svc.log.Warn("edit list failed, posting it again", "order", o.ref(), "err", err)
+	}
+	id, err := svc.msg.SendText(ctx, o.ChatID, text)
+	if err != nil {
+		svc.log.Error("send list failed", "order", o.ref(), "impact", "people don't see the latest list", "err", err)
+		return
+	}
+	o.ListMsgID, o.ListAt = id, svc.now()
 }
 
 // showSummary posts o's summary once it is closed, or updates the one posted.

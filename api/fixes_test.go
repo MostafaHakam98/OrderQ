@@ -81,17 +81,52 @@ func TestClosedOrderKeptAWeek(t *testing.T) {
 	}
 }
 
-// Opening without a mention isn't silently dropped: 🤔, and "?" says why.
-func TestOpenWithoutMentionExplains(t *testing.T) {
+// An invitation to people ("Had 3ayz costa?") read as opening an order,
+// without a mention, opens nothing and shows nothing.
+func TestOpenWithoutMentionIgnored(t *testing.T) {
 	h := newHarness(t)
 	h.open(ali) // an active order, so the chatter filter lets the message through
-	id := h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada", CloseInMinutes: 60},
-		text("order from lamada in an hour"))
-	if h.msg.reactions[id] != ReactHuh || len(h.b.orders) != 1 {
+	id := h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Costa"},
+		text("Had 3ayz costa ?"))
+	if h.msg.reactions[id] != "" || len(h.b.orders) != 1 {
 		t.Fatalf("reaction %q, %d orders", h.msg.reactions[id], len(h.b.orders))
 	}
-	if why := h.why(id); !strings.Contains(why, "@orderbot order from Lamada") {
-		t.Fatalf("reason: %q", why)
+}
+
+// A list for an order closed long ago is about another order the bot didn't
+// see: no "already closed".
+func TestListForStaleClosedOrderIgnored(t *testing.T) {
+	h := newHarness(t)
+	h.open(ali)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "pepsi"}}})
+	h.say(ali, nil, text("🔒"))
+	h.now = h.now.Add(2 * time.Hour)
+	id := h.say(islam, list([]ItemLine{{Item: "flat white", Qty: 1, Names: names("ouf")}}), text("1x Flat white double (ouf)"))
+	if h.msg.reactions[id] != "" {
+		t.Fatalf("reaction %q", h.msg.reactions[id])
+	}
+	// Soon after closing, it is still said.
+	h = newHarness(t)
+	h.open(omar)
+	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "koshary"}}})
+	h.say(omar, nil, text("🔒"))
+	h.now = h.now.Add(lateEdits + time.Minute)
+	id = h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "rice"}}}, text("add 1 rice"))
+	if h.msg.reactions[id] != ReactHuh {
+		t.Fatalf("recent: reaction %q", h.msg.reactions[id])
+	}
+}
+
+// Some models read a single unknown list line as an "add" change.
+func TestListLineReadAsAdd(t *testing.T) {
+	h := newHarness(t)
+	h.llm.fn = fakeListReader
+	h.sayAs("as aloush: Gad\n2x foul ma5sos(aloush, yasser)", nil)
+	h.llm.next = append(h.llm.next, Interpretation{Intent: IntentOrderChanges, Confident: true,
+		Ops: []Op{{Op: OpAdd, Item: "foul homos", Qty: 1, Names: names("hussein")}}})
+	id := h.sayAs("as hussein: Gad\n2x foul ma5sos(aloush, yasser)\n1x foul homos(hussein)", nil)
+	if h.msg.reactions[id] != ReactOK || len(h.b.orders[0].combined()) != 2 {
+		t.Fatalf("reaction %q, lines %d", h.msg.reactions[id], len(h.b.orders[0].combined()))
 	}
 }
 

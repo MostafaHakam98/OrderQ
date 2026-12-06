@@ -65,6 +65,8 @@ type Order struct {
 	Total         int64     `json:"total,omitempty"`
 	Delivery      int64     `json:"delivery,omitempty"`
 	SummaryMsgID  string    `json:"summary_msg_id,omitempty"`
+	ListMsgID     string    `json:"list_msg_id,omitempty"` // the running list while open
+	ListAt        time.Time `json:"list_at,omitzero"`      // when it was posted
 	SplitMsgID    string    `json:"split_msg_id,omitempty"`
 	Shares        []*Share  `json:"shares,omitempty"`
 	// Phrases maps phraseKey(item phrase as written) -> item, for this order,
@@ -72,6 +74,9 @@ type Order struct {
 	Phrases map[string]string `json:"phrases,omitempty"`
 	// Notes lists receipt substitutions, shown on the split.
 	Notes []string `json:"notes,omitempty"`
+	// Unlisted lists receipt items nobody wrote in the chat, put on the
+	// initiator, shown on the split.
+	Unlisted []string `json:"unlisted,omitempty"`
 }
 
 // Member is a group member as seen by the bot.
@@ -95,6 +100,9 @@ type Message struct {
 	Mentions []Member
 	Private  bool
 	ImageID  string // a photo attached to the message (fetched only if needed)
+	// quiet: a message nobody addressed to the bot, read only because it
+	// reads every message. Nothing that goes wrong with it is shown.
+	quiet bool
 }
 
 // Reaction is a reaction added to or removed from a message.
@@ -159,4 +167,7 @@ type Store interface {
 	// Chats the bot has introduced itself in.
 	Introduced() ([]string, error)
 	MarkIntroduced(chatID string) error
+	// Ordering tips sent to a person privately (see tips.go).
+	TipsSent(accountID string) ([]string, error)
+	MarkTip(accountID, tip string) error
 }
