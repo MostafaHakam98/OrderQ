@@ -89,3 +89,17 @@ func TestReplyToAnyMessageOfTheOrder(t *testing.T) {
 		t.Fatal("asked which order")
 	}
 }
+
+// Opened by a mention, a cutoff the model gives as "2pm" is understood.
+func TestMentionOpenWithCutoff(t *testing.T) {
+	h := newHarness(t)
+	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "baraka", Cutoff: "2pm"},
+		mention, text("@orderbot order from baraka, cutoff 2pm"))
+	if o := h.b.orders[0]; o.ClosesAt.In(h.b.loc).Format("15:04") != "14:00" {
+		t.Fatalf("closes %s", o.ClosesAt)
+	}
+	h.say(ali, nil, func(m *Message) { m.ChatID, m.Private, m.Text = "ali", true, "hi" })
+	if help := h.lastSent().text; !strings.Contains(help, `1. Start by mentioning me: "@orderbot order from baraka, cutoff 2pm"`) {
+		t.Fatalf("help:\n%s", help)
+	}
+}

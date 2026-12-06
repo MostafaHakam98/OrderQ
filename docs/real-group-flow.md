@@ -216,16 +216,21 @@ The shares add up to 586.74.
 ## Act 5: Baraka, by the rules, and a tip (24/11)
 
 ```
-as hakam: Order baraka cutoff 2pm
-- 1x 3 strips spicy (hakam)
-- 1x 5 strips (hossam)
+as hakam: @OrderQ order from baraka, cutoff 2pm
+```
+
+(Type `@` and pick OrderQ, so it's a real mention.) Expect: 👍, a `baraka` order closing at
+14:00.
+
+```
+as hakam: 1x 3 strips spicy
 ```
 
 ```
 as yasser: 1x wagbet baraka white meat
 ```
 
-Send that one **as a reply to Hakam's message**. Expect: 👍 each, one list. Yasser sent just
+Send both **as replies to Hakam's first message**. Expect: 👍 each, one list. Yasser sent just
 his own item, and the reply ties it to the Baraka order.
 
 **As yourself** (the tip goes to a real account, not to someone you play):
@@ -237,7 +242,8 @@ Order baraka cutoff 2pm
 - 1x wagbet baraka white meat (yasser)
 ```
 
-Expect: 👍 (Yasser's line is the one he sent for himself, so it's matched, not doubled), the
+This is the old way (a copied list), still read. Expect: 👍 (Hakam's and Yasser's lines are
+the ones they sent for themselves, so they're matched, not doubled), the
 list split into `5 strips (hossam)` and `5 strips spicy (<your name>)`, and a **private** message to you from the bot: `💡 OrderQ tip for next time: put
 options like spicy in the item…`. Nothing about it in the group. Send the same thing again:
 no second tip.

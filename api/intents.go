@@ -326,8 +326,8 @@ func (svc *Service) open(ctx context.Context, m Message, in Interpretation) {
 	o := svc.newOrder(m, name)
 	if in.CloseInMinutes > 0 {
 		o.ClosesAt = o.CreatedAt.Add(time.Duration(in.CloseInMinutes) * time.Minute)
-	} else if h, mi, ok := parseClock(in.Cutoff); ok {
-		o.ClosesAt = cutoffTime(o.CreatedAt, svc.loc, h, mi)
+	} else if w, at := parseWhen(in.Cutoff, o.CreatedAt, svc.loc); w.OK {
+		o.ClosesAt = at
 	} else if in.Cutoff != "" {
 		svc.log.Warn("cutoff not understood, using the default", "cutoff", in.Cutoff, "default", svc.defaultCutoff)
 	}

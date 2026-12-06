@@ -2,7 +2,7 @@
 
 ## The 3 rules
 
-1. Start: `Order baraka cutoff 2pm`
+1. Start by mentioning the bot: `@OrderQ order from baraka, cutoff 2pm`
 2. Reply to the order (its first message or anyone's items) with yours, quantity first:
    `2x 3 strips spicy`. For someone else: `1x ranch sauce (hussein)`
 3. Different options, different lines: `1x 5 strips` and `1x 5 strips spicy`
@@ -12,8 +12,9 @@ bot gets the same. The rest is for whoever runs an order.
 
 ## Starting and adding
 
-`@OrderQ order from baraka, close in 30 min` also starts an order. Times can be `2pm`,
-`2:30`, `14:30` or `in 20 mins`.
+On WhatsApp, type `@` and pick OrderQ, so it's a real mention. The time is optional (the
+order then closes after half an hour if nobody closes it); it can be `cutoff 2pm`, `2:30`,
+`14:30` or `close in 20 mins`.
 
 Replying keeps every item with its order, even when two orders are open at once. After
 each change OrderQ shows the list; reply to it with your items too. WhatsApp only allows

@@ -87,11 +87,13 @@ The first time OrderQ sees a message in a group, it introduces itself once:
 
 Any private message gets the 3 rules of ordering; [docs/how-to-order.md](docs/how-to-order.md),
 to share with the group, has them with a reference for whoever runs an order. They ask
-people to reply to the order with just their items, which keeps every item with its order.
+people to start an order by mentioning the bot, and to reply to it with just their items,
+which keeps every item with its order.
 
-The bot moves the group towards that without anyone reading a guide. Lists written the old
-way (the whole list copied and reposted, `hussein(spicy)`, `5 strips` without an `x`) still
-work, so nobody's order is lost, but nothing advertises them. The bot's running list shows
+The bot moves the group towards that without anyone reading a guide. The group's old ways
+(a list starting with `Order baraka:` without a mention, the whole list copied and
+reposted, `hussein(spicy)`, `5 strips` without an `x`) still work, so nobody's order is
+lost, but nothing advertises them. The bot's running list shows
 items written by the rules. When someone's list made the bot guess, it sends them one
 private tip, once per kind.
 
