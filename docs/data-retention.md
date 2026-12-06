@@ -60,6 +60,7 @@ ordered what.
 | `aliases` | How the group writes an item ("cappuccino M") and the item it means |
 | `name_links` | Per chat: a name people write ("Marven") and the chat account it belongs to |
 | `introduced` | The chats the bot has posted its intro in, and when, so it posts it only once |
+| `tips` | Per account: which ordering tips the bot sent them privately, and when, so each is sent once |
 
 ## Never stored
 
@@ -69,11 +70,17 @@ ordered what.
   keeps only the prices and fees it read.
 - **Group members.** Display names and usernames are kept in memory while the bot runs,
   and lost on restart.
+- **Recent messages** (only with `LLM_READS_ALL=1`). The last 12 messages of each group,
+  from the last 3 hours, are kept in memory to give the model context, and lost on
+  restart. The model sees them with people as "sender" / "person 1", never their names.
 
 ## Elsewhere
 
 - **Google Gemini** receives the messages the bot can't read without it, and receipt
-  photos. Google's API terms govern what Google keeps.
+  photos. Google's API terms govern what Google keeps. Plain chatter is never sent to it.
+- **A local model** (`MODEL_PROVIDER=openai`) receives the same, or with `LLM_READS_ALL=1`
+  every group message and the recent ones before it. The bot only allows that when the
+  model's address is on this machine or the local network.
 - **WhatsApp login.** The WhatsApp session is kept in `WHATSAPP_DB`
   (`/data/whatsapp.db`) until you unlink the device.
 - **Logs** record chat, message and account IDs, restaurant names, what the bot did

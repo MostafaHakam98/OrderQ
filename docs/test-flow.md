@@ -88,14 +88,14 @@ as jumana: good morning everyone
 
 Expect: nothing at all: no reaction, no `interpreted`.
 
-**4. Islam tries to start Lamada without mentioning the bot.**
+**4. Islam tries to start Lamada without mentioning the bot**, in words, not as a header
+(`order from lamada` alone would open it).
 
 ```
-as islam: order from lamada in an hour
+as islam: yalla nottlob from lamada in an hour?
 ```
 
-Expect: 🤔. Reply `?` to that message. Expect: *To start an order, mention me ("@OrderQ
-order from Lamada") or send the list ("Lamada order:" and the items below it).*
+Expect: nothing (it reads as an invitation to people, not to the bot), and no order opens.
 
 **5. Islam does it properly.**
 
@@ -532,7 +532,8 @@ as yasser: cancel it
 
 Expect: 👍.
 
-**30. Wait for Costa's cutoff** (step 27's time). Don't close it yourself.
+**30. Wait for Costa's cutoff** (step 27's time) **and 30 minutes more**: cutoffs are
+soft, so the bot waits for the person who opened it. Don't close it yourself.
 
 Expect: the bot closes it by itself, with the official names:
 
@@ -588,7 +589,7 @@ React 👍 on this message after you pay.
 
 ## Act 4: reminders and settling up
 
-**33. Ask for the reminders now** (instead of waiting for the daily one and the 3-hourly
+**33. Ask for the reminders now** (instead of waiting for the daily one and the daily
 Instapay one).
 
 ```

@@ -41,6 +41,14 @@ It gets the same prompts and answer schemas as Gemini. Servers that ignore `resp
 are fine: the schema is in the prompt, and an answer that isn't valid JSON is sent back once
 to be fixed. Reasoning models answer without thinking unless `OPENAI_THINKING=1`.
 
+**Read every message (local models only).** By default only messages that look like part of
+an order reach the model. With `LLM_READS_ALL=1` every group message does, with the dozen
+before it (people shown as "sender" / "person 1", never by name), so the bot follows
+conversations: "Had 3ayz costa?" opens a Costa order, and "Latte medium full cream milk"
+after it adds a latte. The bot then stays silent about any message it wasn't sure of (no
+🤔), unless it was mentioned or replied to. It refuses to start unless
+`MODEL_PROVIDER=openai` and `OPENAI_BASE_URL` is on this machine or the local network.
+
 ### Telegram (default)
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather):
@@ -77,20 +85,36 @@ The first time OrderQ sees a message in a group, it introduces itself once:
 > I'll combine everyone's items, split the receipt, and remind whoever still owes. Message
 > me privately for help.
 
-Any private message gets a short help text listing what's below.
+Any private message gets the 3 rules of ordering; [docs/how-to-order.md](docs/how-to-order.md)
+has them and how the bot moves the group towards them without anyone reading a guide: lists
+written the old way still work, the bot's own running list is written by the rules (so
+whoever copies it copies them), and when someone's list made the bot guess, it sends them
+one private tip, once per kind.
 
 | You say | Bot |
 |---|---|
-| a list with a header: `Costa Order Cuttoff 9:20:` + lines | 👍: opens the order (you're the initiator), closes at the cutoff |
+| a list with a header and lines: `Costa Order Cuttoff 9:20:`, `Order lamada:`, `Ordering abo youness in 10 mins (1 pm)`, or just `Gad` | 👍: opens the order (you're the initiator) |
+| a header alone: `Order sultan ayoub cutoff 2:30` | 👍: opens an empty order |
 | `@yourbot order from Lamada, close in 30 min` | 👍 (another way to open; time optional) |
-| the list reposted and edited as usual | 👍, or 👀 if it kept someone else's line your list left out |
+| your own items: `2x 3 strips spicy`, `1x ranch sauce for hussein` | 👍, and the running list is updated (a new one after 15 minutes, when WhatsApp no longer allows edits) |
+| `list` | posts the running list again |
+| the whole list reposted and edited | 👍, or 👀 if it kept someone else's line your list left out |
 | `add 1 pepsi for me`, `remove my fries`, `2 batates for omar` | 👍 |
-| `close it, I'm ordering` (person who opened it) | posts the numbered combined list |
+| `Cutoff 2:10`, `cutoff 2pm` | 👍: moves the cutoff |
+| `🔒`, `Ha order now`, `ordered`, `close it, I'm ordering` (person who opened it) | posts the numbered combined list |
 | a photo of the receipt (anyone in the order) | posts the split, priced from the receipt |
 | or typed: `1 is 85, 2 is 15`, then `total 612 delivery 25` (opener) | 👍, then the split |
 | 👍 on the split message | marks you paid (remove it to undo) |
 | `@yourbot I'm marven` | 👍: links you to the name "marven" in lists |
 | reply `?` to a message the bot reacted 🤔 to | one line explaining why |
+
+Item lines start with a quantity (`2x`, `2*`), a bullet, or end with names in brackets:
+`1/3 chicken breast (yasser)`. Cutoffs are soft, as people use them: lists sent after the
+cutoff still count, and the order closes when the person who opened it says so, or by
+itself 30 minutes after the cutoff (30 minutes after opening when no time was given). After
+closing, the person who opened it can still post the final list until prices are in, and
+others can fix their lines for 10 minutes; the posted summary is updated. A receipt that
+clearly comes from another restaurant is ignored.
 
 If several orders are open and the bot can't tell which one you mean, it lists them,
 numbered, and asks you; reply to that message with the number. (Replying to an order's
@@ -119,8 +143,8 @@ when they are owed money. A new link replaces the old one, and "forget my link" 
 
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay
-@youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder every 3
-hours between 10:00 and 22:00 (Cairo) until the person being paid reacts 👍 to the request or a
+@youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder once a
+day, between 10:00 and 22:00 (Cairo), until the person being paid reacts 👍 to the request or a
 reminder. The sender can close it the same way.
 
 ## Check the LLM
@@ -145,6 +169,14 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test -tags dev ./..
 bot, without the testing commands (`DEV_IMPERSONATE`) or `/eval`. Test files never reach
 any image. For testing, put `BUILD_TARGET=test` in `.env`: that image is built with
 `-tags dev` and also has `/eval`. Remove it before deploying.
+
+**Testing with real chats.** `cmd/replay` runs an exported WhatsApp chat (the
+`[dd/mm/yyyy, hh:mm:ss] Name: text` format, photos as `![](Attachments/x.jpeg)`) through
+the bot with the configured model and prints what it would have done:
+`go run ./cmd/replay chat.md` (with the `.env` variables set). Keep real chats out of git
+(`test/` is ignored). [docs/real-group-flow.md](docs/real-group-flow.md) is a by-hand run of
+the real group's messages in the test group; [docs/test-flow.md](docs/test-flow.md) is the
+longer one.
 
 Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
 `bot/telegram`, `bot/whatsapp` chat platforms · `model/` the LLM (`llm/` prompts and schemas,
