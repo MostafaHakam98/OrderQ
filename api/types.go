@@ -140,6 +140,9 @@ type Store interface {
 	Learn(restaurant string, items []string, aliases map[string]string) error
 	LinkName(chatID, name, accountID string) error
 	NameLinks(chatID string) (map[string]string, error)
+	SavePayLink(chatID, accountID, link string) error
+	DeletePayLink(chatID, accountID string) error
+	PayLinks(chatID string) (map[string]string, error)
 }
 
 // Mentioner is optional for a Chat: it sends messages whose mentions notify
@@ -151,6 +154,13 @@ type Mentioner interface {
 	// SendMentions sends text that mentions the accounts in ids, and everyone
 	// in the chat if all is set.
 	SendMentions(ctx context.Context, chatID, text string, ids []string, all bool) (msgID string, err error)
+}
+
+// Roster is optional for a Chat: it lists the members of a group, so the bot
+// knows (and can mention) people before they say anything. Name may be empty
+// when the platform doesn't know it.
+type Roster interface {
+	Members(ctx context.Context, chatID string) ([]Member, error)
 }
 
 // ImageFetcher is optional for a Chat: it downloads a photo by id.

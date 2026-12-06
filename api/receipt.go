@@ -12,31 +12,31 @@ import (
 // The order stays the truth for who ordered what; the receipt gives the prices
 // and fees, and teaches official item names.
 // forced is the order picked in answer to "which order?" (or nil).
-func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
+func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	o, candidates := forced, []*Order(nil)
 	if o == nil {
-		o, candidates = b.receiptOrder(m)
+		o, candidates = svc.receiptOrder(m)
 	}
 	if o == nil {
 		if len(candidates) > 1 {
-			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "photo", orders: candidates})
+			svc.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "photo", orders: candidates})
 		} else {
-			b.log.Debug("photo ignored: sender is in no active order")
+			svc.log.Debug("photo ignored: sender is in no active order")
 		}
 		return // otherwise not a receipt for any order we know: ignore the photo
 	}
 	if len(o.Lines) == 0 {
-		b.log.Debug("photo ignored: order is empty", "order", o.ref())
+		svc.log.Debug("photo ignored: order is empty", "order", o.ref())
 		return
 	}
-	fetch, ok := b.msg.(ImageFetcher)
+	fetch, ok := svc.msg.(ImageFetcher)
 	if !ok {
 		return
 	}
 	img, mime, err := fetch.FetchImage(ctx, m.ImageID)
 	if err != nil {
-		b.log.Error("fetch photo failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
-		b.fail(ctx, m, "I couldn't download that photo.")
+		svc.log.Error("fetch photo failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
+		svc.fail(ctx, m, "I couldn't download that photo.")
 		return
 	}
 
@@ -45,17 +45,17 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	for _, c := range lines {
 		rc.OrderLines = append(rc.OrderLines, c.CombinedLine)
 	}
-	rc.KnownItems, _ = b.st.Items(o.Restaurant)
+	rc.KnownItems = svc.menu(o.Restaurant).items
 
-	stopTyping := b.typing(ctx, m.ChatID)
-	r, err := b.llm.ReadReceipt(ctx, rc, img, mime)
+	stopTyping := svc.typing(ctx, m.ChatID)
+	r, err := svc.llm.ReadReceipt(ctx, rc, img, mime)
 	stopTyping()
 	if err != nil {
-		b.log.Error("llm: read receipt failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
-		b.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
+		svc.log.Error("llm: read receipt failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
+		svc.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
 		return
 	}
-	b.log.Info("receipt read", "order", o.ref(), "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
+	svc.log.Info("receipt read", "order", o.ref(), "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
 	if !r.IsReceipt {
 		return
 	}
@@ -64,14 +64,14 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	if err != nil {
 		// Said out loud, not only as 🤔: the photo may be far up the chat, and
 		// people need to know the receipt wasn't used.
-		b.log.Warn("receipt doesn't match order", "order", o.ref(), "order_lines", len(lines), "receipt_items", len(r.Items), "err", err)
-		b.failLoud(ctx, m, fmt.Sprintf("That receipt doesn't match the %s order (%s): %s. Nothing was priced. %s can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").",
+		svc.log.Warn("receipt doesn't match order", "order", o.ref(), "order_lines", len(lines), "receipt_items", len(r.Items), "err", err)
+		svc.failLoud(ctx, m, fmt.Sprintf("That receipt doesn't match the %s order (%s): %s. Nothing was priced. %s can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").",
 			o.Restaurant, o.InitiatorName, err.Error(), o.InitiatorName))
 		return
 	}
 	if o.Status == StatusOpen {
 		o.Status = StatusClosed
-		o.ClosedAt = b.now()
+		o.ClosedAt = svc.now()
 	}
 	o.Prices = prices
 	o.Total = piasters(r.Total)
@@ -82,25 +82,25 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		}
 	}
 	o.Notes = notes
-	if err := b.postSplit(ctx, o, false); err != nil {
-		b.failLoud(ctx, m, fmt.Sprintf("I couldn't split the %s order (%s): %s.", o.Restaurant, o.InitiatorName, err.Error()))
+	if err := svc.postSplit(ctx, o, false); err != nil {
+		svc.failLoud(ctx, m, fmt.Sprintf("I couldn't split the %s order (%s): %s.", o.Restaurant, o.InitiatorName, err.Error()))
 		return
 	}
-	b.learnFromReceipt(o, lines, aliases)
-	b.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "aliases_learned", len(aliases))
-	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
+	svc.learnFromReceipt(o, lines, aliases)
+	svc.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "aliases_learned", len(aliases))
+	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
 // receiptOrder finds the open or closed order a photo belongs to: the one
 // replied to, else the only one the sender started or ordered in.
 // If there are several, it returns them instead.
-func (b *Service) receiptOrder(m Message) (*Order, []*Order) {
+func (svc *Service) receiptOrder(m Message) (*Order, []*Order) {
 	var candidates []*Order
-	for _, o := range b.active(m.ChatID) { // open or closed: a split one only waits for payments
+	for _, o := range svc.active(m.ChatID) { // open or closed: a split one only waits for payments
 		if m.ReplyToMsgID != "" && (o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID) {
 			return o, nil
 		}
-		if b.inOrder(o, m.From.ID) {
+		if svc.inOrder(o, m.From.ID) {
 			candidates = append(candidates, o)
 		}
 	}
@@ -110,11 +110,11 @@ func (b *Service) receiptOrder(m Message) (*Order, []*Order) {
 	return nil, candidates
 }
 
-func (b *Service) inOrder(o *Order, id string) bool {
+func (svc *Service) inOrder(o *Order, id string) bool {
 	if o.InitiatorID == id {
 		return true
 	}
-	resolve := b.resolver(o.ChatID)
+	resolve := svc.resolver(o.ChatID)
 	for _, l := range o.Lines {
 		if l.owns(id, resolve) {
 			return true
@@ -302,7 +302,7 @@ func (f *flow) used(j int) int {
 
 // learnFromReceipt stores official item names and the phrases people used for
 // them. Substitutions and lines matched to several different items teach nothing.
-func (b *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[string]string) {
+func (svc *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[string]string) {
 	learned := map[string]string{}
 	var items []string
 	for _, c := range lines {
@@ -331,7 +331,7 @@ func (b *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[
 	if len(items) == 0 {
 		return
 	}
-	if err := b.st.Learn(o.Restaurant, items, learned); err != nil {
-		b.log.Error("store: learn from receipt failed", "order", o.ref(), "impact", "official names not remembered", "err", err)
+	if err := svc.st.Learn(o.Restaurant, items, learned); err != nil {
+		svc.log.Error("store: learn from receipt failed", "order", o.ref(), "impact", "official names not remembered", "err", err)
 	}
 }

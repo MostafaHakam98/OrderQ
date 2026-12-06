@@ -2,8 +2,8 @@
 
 One account plays a busy group for a day. Three orders (Costa, Lamada, Baraka) run at the
 same time, with lists reposted over each other, chatter, an order opened the wrong way,
-receipt photos that could belong to two orders, payments, an Instapay request, and a
-second round where the bot already knows the menu. It covers everything the separate
+receipt photos that could belong to two orders, payments, an Instapay request, InstaPay
+payment links, and a second round where the bot already knows the menu. It covers everything the separate
 flows used to cover.
 
 `as <name>: <message>` makes the bot treat the message as if `<name>` sent it.
@@ -140,6 +140,20 @@ Instapay 50 please 🍩
 Expect: 👍 and no `interpreted` line. It stays open until you 👍 a reminder for it
 (step 36).
 
+**8a. You share your InstaPay link** (as yourself). In the InstaPay app, use "Share" on
+your payment link and paste the text it makes. It looks like this:
+
+```
+https://ipn.eg/S/mennawaleedd/instapay/6InSj0
+
+Click the link to send money to
+mennawaleedd@instapay
+Powered by InstaPay
+```
+
+Expect: 💳 and no `interpreted` line. The log says `payment link saved … for_sender=true`.
+The `mennawaleedd@instapay` address is not a mention, and is not saved. Only the link is.
+
 **9. Heba joins Costa's first line (2x → 3x) and adds Peter and Nada.**
 
 ```
@@ -260,6 +274,19 @@ Costa order closed (8 people)
 7. 1x cappuccino M (almond milk) (nada)
 ```
 
+**16a. Hakam posts his payment link, wrapped in chatter.** It doesn't start with
+"Instapay", so it is not an Instapay request. Only the link is saved.
+
+```
+as hakam: Gentle reminder ya shabab 🙏🏻
+
+Instapay me tuesday's donuts 🍩
+
+https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
+```
+
+Expect: 💳, no `interpreted` line, and no `instapay request opened` line.
+
 **17. Yasmina sends the Costa receipt.** Paste the [Costa photo](#receipt-photos) with
 this caption:
 
@@ -280,6 +307,7 @@ Reply `1`. Expect: a `receipt` log line, 👍 on the photo, and:
 
 ```
 Costa split: total 1131.98 EGP (delivery/tip 35.99, split equally)
+Pay hakam here: https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
 React 👍 on this message after you pay.
 
 ✓ Hakam: 122.74 (paid)
@@ -295,7 +323,8 @@ Not as ordered:
 - flat white coconut milk (menna) was charged as Cappuccino (Medio, Coconut Milk, Regular)
 ```
 
-Hakam is already ✓: he started the order and paid the restaurant.
+Hakam is already ✓: he started the order and paid the restaurant. The `Pay hakam here`
+line is his link from step 16a.
 
 **18. Menna pays** (yasmina doesn't, on purpose).
 
@@ -360,6 +389,19 @@ React 👍 on this message after you pay.
 
 (Items add up to 1045. The other 80 EGP of tax/service is split in proportion to what each
 person ordered, and the 25 delivery equally between the 6.)
+
+**21a. Islam shares his link after the split.**
+
+```
+as islam: https://ipn.eg/S/islam.lamada/instapay/Lm4d4X
+
+Click the link to send money to
+islam.lamada@instapay
+Powered by InstaPay
+```
+
+Expect: 💳, and the Lamada split message from step 21 is **edited** to add
+`Pay islam here: https://ipn.eg/S/islam.lamada/instapay/Lm4d4X` under the total.
 
 **22. Lamada payments**, including one undone and one that can't be.
 
@@ -592,18 +634,26 @@ Omar:
 Aloush:
 • 1050.33 to hakam (Baraka)
 
-<your name>:
+@<you>:
 • 19.21 to ouf (Costa)
+
+Pay here:
+• hakam: https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
+• islam: https://ipn.eg/S/islam.lamada/instapay/Lm4d4X
 
 React 👍 here after you pay: it marks everything under your name as paid.
 ```
 
 Nobody who paid is listed (menna, marven, Yasser), and neither is anyone who started an
-order (Hakam, islam, ouf) for their own share. Then the Instapay reminder:
+order (Hakam, islam, ouf) for their own share. `@<you>` is a real mention: it shows as
+your name and notifies only you. The `as …:` people aren't real accounts, so they are
+listed by name. `Pay here` lists each person being paid who sent a link, once (ouf sent
+none). Then the Instapay reminder:
 
 ```
 @all Instapay reminder: 50.00 EGP to @<you>.
 @<you>, react 👍 here once everyone has paid.
+Pay here: <your link from step 8a>
 ```
 
 `@<you>` shows as your name and is a real mention. Everyone in the group gets a
@@ -620,13 +670,20 @@ and it goes back to unpaid; add it again.
 **36. You close your Instapay request.** 👍 the **Instapay reminder** (or your step-8
 message).
 
-**37. Check what's left.**
+**37. Islam takes his link back, then check what's left.**
+
+```
+as islam: forget my link
+```
+
+Expect: 👍. Then:
 
 ```
 remind
 ```
 
-Expect: the same payment reminder without your block, and no Instapay reminder.
+Expect: the same payment reminder without your block, with only hakam under `Pay here`,
+and no Instapay reminder.
 
 **38. (Optional) Instapay for someone else.** If a real friend is in the group, send (as
 yourself) `Instapay @<them> ya shbab`, mentioning them from the `@` list. `remind` shows

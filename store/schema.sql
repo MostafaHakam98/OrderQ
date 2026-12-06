@@ -42,3 +42,13 @@ CREATE TABLE IF NOT EXISTS name_links (
     account_id TEXT NOT NULL,
     PRIMARY KEY (chat_id, name)
 );
+
+-- Per chat: a person's InstaPay payment link (ipn.eg), shown when they are owed money.
+-- Replaced when they send a new one; deleted when they say "forget my link".
+CREATE TABLE IF NOT EXISTS pay_links (
+    chat_id    TEXT    NOT NULL,
+    account_id TEXT    NOT NULL,
+    link       TEXT    NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, account_id)
+);

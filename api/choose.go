@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,21 +27,21 @@ type pendingChoice struct {
 }
 
 // askWhichOrder posts the numbered list of candidate orders and remembers m.
-func (b *Service) askWhichOrder(ctx context.Context, p *pendingChoice) {
-	p.created = b.now()
-	id, err := b.msg.SendText(ctx, p.msg.ChatID, choiceText(p, b.loc, ""))
+func (svc *Service) askWhichOrder(ctx context.Context, p *pendingChoice) {
+	p.created = svc.now()
+	id, err := svc.msg.SendText(ctx, p.msg.ChatID, choiceText(p, svc.loc, ""))
 	if err != nil {
-		b.log.Error("send \"which order?\" failed", "impact", "message not applied, sender saw 🤔", "err", err)
-		b.fail(ctx, p.msg, "Which order is this for? Send it as a reply to the order's first message.")
+		svc.log.Error("send \"which order?\" failed", "impact", "message not applied, sender saw 🤔", "err", err)
+		svc.fail(ctx, p.msg, "Which order is this for? Send it as a reply to the order's first message.")
 		return
 	}
-	for k, old := range b.pending { // forget old questions
-		if b.now().Sub(old.created) > choiceTTL {
-			delete(b.pending, k)
+	for k, old := range svc.pending { // forget old questions
+		if svc.now().Sub(old.created) > choiceTTL {
+			delete(svc.pending, k)
 		}
 	}
-	b.pending[p.msg.ChatID+"/"+id] = p
-	b.log.Info("asked which order", "kind", p.kind, "candidates", len(p.orders), "question_msg", id)
+	svc.pending[p.msg.ChatID+"/"+id] = p
+	svc.log.Info("asked which order", "kind", p.kind, "candidates", len(p.orders), "question_msg", id)
 }
 
 func choiceText(p *pendingChoice, loc *time.Location, picked string) string {
@@ -74,41 +75,41 @@ func orderState(o *Order, loc *time.Location) string {
 
 // answerChoice handles a reply to a "which order?" question. It returns false
 // if m isn't such a reply.
-func (b *Service) answerChoice(ctx context.Context, m Message) bool {
+func (svc *Service) answerChoice(ctx context.Context, m Message) bool {
 	if m.ReplyToMsgID == "" {
 		return false
 	}
 	key := m.ChatID + "/" + m.ReplyToMsgID
-	p, ok := b.pending[key]
+	p, ok := svc.pending[key]
 	if !ok {
 		return false
 	}
-	if m.From.ID != p.msg.From.ID && !b.dev {
-		b.log.Debug("\"which order?\" answered by someone else, ignored", "from", m.From.ID)
+	if m.From.ID != p.msg.From.ID && !svc.dev {
+		svc.log.Debug("\"which order?\" answered by someone else, ignored", "from", m.From.ID)
 		return true // only the person who sent the message picks; ignore others
 	}
 	o := pickOrder(strings.TrimSpace(m.Text), p.orders)
 	if o == nil {
-		b.fail(ctx, m, fmt.Sprintf("Reply with a number from 1 to %d.", len(p.orders)))
+		svc.fail(ctx, m, fmt.Sprintf("Reply with a number from 1 to %d.", len(p.orders)))
 		return true
 	}
-	if o.Status == StatusCancelled || !b.has(o) {
-		b.fail(ctx, m, "That order isn't open any more.")
+	if o.Status == StatusCancelled || !svc.has(o) {
+		svc.fail(ctx, m, "That order isn't open any more.")
 		return true
 	}
-	delete(b.pending, key)
-	if err := b.msg.EditText(ctx, m.ChatID, m.ReplyToMsgID, choiceText(p, b.loc, fmt.Sprintf("%s (%s)", o.Restaurant, o.InitiatorName))); err != nil {
-		b.log.Error("edit \"which order?\" failed", "impact", "question doesn't show the pick", "err", err)
+	delete(svc.pending, key)
+	if err := svc.msg.EditText(ctx, m.ChatID, m.ReplyToMsgID, choiceText(p, svc.loc, fmt.Sprintf("%s (%s)", o.Restaurant, o.InitiatorName))); err != nil {
+		svc.log.Error("edit \"which order?\" failed", "impact", "question doesn't show the pick", "err", err)
 	}
-	b.log.Info("order chosen", "order", o.ref(), "kind", p.kind, "original_msg", p.msg.MsgID)
-	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
+	svc.log.Info("order chosen", "order", o.ref(), "kind", p.kind, "original_msg", p.msg.MsgID)
+	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
 	switch p.kind {
 	case "list":
-		b.handleList(ctx, p.msg, p.list, o)
+		svc.handleList(ctx, p.msg, p.list, o)
 	case "photo":
-		b.handleImage(ctx, p.msg, o)
+		svc.handleImage(ctx, p.msg, o)
 	default:
-		b.apply(ctx, p.msg, p.in, b.active(p.msg.ChatID), o)
+		svc.apply(ctx, p.msg, p.in, svc.active(p.msg.ChatID), o)
 	}
 	return true
 }
@@ -133,11 +134,5 @@ func pickOrder(s string, orders []*Order) *Order {
 	return match
 }
 
-func (b *Service) has(o *Order) bool {
-	for _, x := range b.orders {
-		if x == o {
-			return true
-		}
-	}
-	return false
-}
+// has says whether o is still kept (not deleted since).
+func (svc *Service) has(o *Order) bool { return slices.Contains(svc.orders, o) }

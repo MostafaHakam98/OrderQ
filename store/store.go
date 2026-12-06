@@ -180,6 +180,26 @@ func (s *Store) NameLinks(chatID string) (map[string]string, error) {
 	return s.pairs(`SELECT name, account_id FROM name_links WHERE chat_id = ?`, chatID)
 }
 
+// SavePayLink stores an account's payment link in a chat, replacing any
+// earlier one.
+func (s *Store) SavePayLink(chatID, accountID, link string) error {
+	_, err := s.db.Exec(`INSERT INTO pay_links(chat_id, account_id, link, updated_at) VALUES(?, ?, ?, ?)
+		ON CONFLICT DO UPDATE SET link = excluded.link, updated_at = excluded.updated_at`,
+		chatID, accountID, link, time.Now().Unix())
+	return err
+}
+
+// DeletePayLink removes an account's payment link in a chat.
+func (s *Store) DeletePayLink(chatID, accountID string) error {
+	_, err := s.db.Exec(`DELETE FROM pay_links WHERE chat_id = ? AND account_id = ?`, chatID, accountID)
+	return err
+}
+
+// PayLinks returns account id -> payment link for a chat.
+func (s *Store) PayLinks(chatID string) (map[string]string, error) {
+	return s.pairs(`SELECT account_id, link FROM pay_links WHERE chat_id = ?`, chatID)
+}
+
 func (s *Store) strings(q string, args ...any) ([]string, error) {
 	rows, err := s.db.Query(q, args...)
 	if err != nil {

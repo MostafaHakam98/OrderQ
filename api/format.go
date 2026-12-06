@@ -35,11 +35,16 @@ func summaryText(o *Order, resolve resolver) string {
 	return sb.String()
 }
 
-func splitText(o *Order) string {
+// splitText is the split message; payLink is the initiator's payment link, if
+// they sent one.
+func splitText(o *Order, payLink string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s split: total %s EGP", o.Restaurant, egp(o.Total))
 	if o.Delivery > 0 {
 		fmt.Fprintf(&sb, " (delivery/tip %s, split equally)", egp(o.Delivery))
+	}
+	if payLink != "" {
+		fmt.Fprintf(&sb, "\nPay %s here: %s", o.InitiatorName, payLink)
 	}
 	sb.WriteString("\nReact 👍 on this message after you pay.\n\n")
 	for _, s := range o.Shares {
@@ -70,8 +75,13 @@ func splitText(o *Order) string {
 //
 // (one debt per line, so it reads well on a phone)
 // so one 👍 confirms all of it. payee names who each order's money goes to
-// (its initiator). It returns the unpaid shares it listed.
-func reminderText(orders []*Order, payee func(*Order) string) (string, []*Share) {
+// (its initiator); debtor names a person who owes (a mention when possible).
+// Shares of the same account are listed together. It returns the unpaid
+// shares it listed.
+// payLink is the payment link of whoever an order's money goes to, or "".
+func reminderText(orders []*Order, payee func(*Order) string, debtor func(*Share) string, payLink func(*Order) string) (string, []*Share) {
+	var payees, links []string
+	seenPayee := map[string]bool{}
 	var keys []string
 	lines := map[string][]string{}
 	who := map[string]string{}
@@ -81,15 +91,20 @@ func reminderText(orders []*Order, payee func(*Order) string) (string, []*Share)
 			if s.Paid {
 				continue
 			}
-			if _, ok := lines[s.Key]; !ok {
-				keys = append(keys, s.Key)
-				who[s.Key] = s.Name
-				if s.Username != "" {
-					who[s.Key] = "@" + s.Username
-				}
+			k := s.Key
+			if s.AccountID != "" {
+				k = "a:" + s.AccountID
 			}
-			lines[s.Key] = append(lines[s.Key], fmt.Sprintf("%s to %s (%s)", egp(s.Amount), payee(o), o.Restaurant))
+			if _, ok := lines[k]; !ok {
+				keys = append(keys, k)
+				who[k] = debtor(s)
+			}
+			lines[k] = append(lines[k], fmt.Sprintf("%s to %s (%s)", egp(s.Amount), payee(o), o.Restaurant))
 			listed = append(listed, s)
+			if l := payLink(o); l != "" && !seenPayee[o.InitiatorID] {
+				seenPayee[o.InitiatorID] = true
+				payees, links = append(payees, payee(o)), append(links, l)
+			}
 		}
 	}
 	var sb strings.Builder
@@ -97,6 +112,15 @@ func reminderText(orders []*Order, payee func(*Order) string) (string, []*Share)
 	for _, k := range keys {
 		fmt.Fprintf(&sb, "\n%s:\n• %s\n", who[k], strings.Join(lines[k], "\n• "))
 	}
+	sb.WriteString(payLinesText(payees, links))
 	sb.WriteString("\nReact 👍 here after you pay: it marks everything under your name as paid.")
 	return sb.String(), listed
+}
+
+// shareName is a share's @username when known, else its written name.
+func shareName(s *Share) string {
+	if s.Username != "" {
+		return "@" + s.Username
+	}
+	return s.Name
 }

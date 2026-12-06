@@ -34,6 +34,20 @@ message text isn't stored. The row is deleted as soon as the person being paid (
 sender) reacts 👍. A request nobody closes keeps reminding and is never deleted
 automatically.
 
+## Payment links
+
+When someone posts an InstaPay link (`https://ipn.eg/S/<handle>/instapay/<code>`), the
+bot saves it in the `pay_links` table: the chat, the account it belongs to (the sender, or
+the person the message mentions), the link, and when it was saved. The bot reacts 💳 so
+people can see it was kept. Only the link is stored. The message around it isn't, and
+neither are `@instapay` addresses or wallet numbers.
+
+The link is shown in that chat whenever its owner is owed money: on their split, in
+payment reminders and in Instapay reminders. It is never shown in another chat. One link
+is kept per person per chat, and a new link replaces the old one. It is deleted when the
+person writes "forget my link". Otherwise it is kept permanently. Logs record that a link
+was saved or forgotten, and for which account, but never the link itself.
+
 ## Kept permanently
 
 These are needed for the bot to learn. They contain no amounts and no record of who
@@ -68,7 +82,7 @@ ordered what.
 
 ## Where this is in the code
 
-- `Service.Tick` (`api/service.go`) runs every 15 seconds. It stamps `SettledAt` when an
+- `Service.Tick` (`api/jobs.go`) runs every 15 seconds. It stamps `SettledAt` when an
   order becomes `settled` (and clears it if a payment is undone), then deletes orders
   settled for `settledFor` (2 days), and orders never split after `retention` (7 days
   from opening). See `expired`.

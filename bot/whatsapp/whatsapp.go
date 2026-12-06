@@ -293,6 +293,53 @@ func (c *Client) SendMentions(ctx context.Context, chatID, text string, ids []st
 	return resp.ID, err
 }
 
+// Members lists a group's members (never the bot) with the names WhatsApp
+// has for them: their profile (push) name, else a saved contact name. Names
+// are empty for people this device hasn't seen yet; mentions still work.
+func (c *Client) Members(ctx context.Context, chatID string) ([]api.Member, error) {
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return nil, err
+	}
+	if jid.Server != types.GroupServer {
+		return nil, nil
+	}
+	info, err := c.cli.GetGroupInfo(ctx, jid)
+	if err != nil {
+		return nil, err
+	}
+	self := c.self()
+	var out []api.Member
+	for _, p := range info.Participants {
+		id := p.JID.ToNonAD()
+		if id.User == "" || slices.Contains(self, id.User) {
+			continue
+		}
+		out = append(out, api.Member{ID: id.String(), Name: c.contactName(ctx, p)})
+	}
+	return out, nil
+}
+
+// contactName is the best name the session store has for a participant,
+// looked up by each of their ids (a group may use LIDs or phone numbers).
+func (c *Client) contactName(ctx context.Context, p types.GroupParticipant) string {
+	for _, j := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
+		if j.IsEmpty() {
+			continue
+		}
+		ci, err := c.cli.Store.Contacts.GetContact(ctx, j.ToNonAD())
+		if err != nil || !ci.Found {
+			continue
+		}
+		for _, n := range []string{ci.PushName, ci.FullName, ci.FirstName, ci.BusinessName} {
+			if n = strings.TrimSpace(n); n != "" {
+				return n
+			}
+		}
+	}
+	return strings.TrimSpace(p.DisplayName)
+}
+
 // mentionMessage is a text message mentioning ids (once each, never the bot).
 func mentionMessage(text string, ids []string, self []string) *waE2E.Message {
 	var mentioned []string

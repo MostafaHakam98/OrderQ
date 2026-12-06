@@ -14,7 +14,7 @@ Design and decisions: [PLAN.md](PLAN.md).
 One binary in one container:
 
 ```
-bot/ (Telegram or WhatsApp)  →  api/ (order logic)  →  model/gemini (LLM)
+bot/ (Telegram or WhatsApp)  →  api/ (order logic)  →  model/gemini or model/openai (LLM)
                                     ↓
                                  store/ (SQLite)
 ```
@@ -27,6 +27,19 @@ without touching the order logic.
 
 You need Docker and a Gemini API key from <https://aistudio.google.com/apikey>. Copy the
 config: `cp .env.example .env`, put the key in `GEMINI_API_KEY`, then set up one platform.
+
+**Self-hosted model instead of Gemini.** Any OpenAI-compatible server works (vLLM, llama.cpp,
+Ollama, LM Studio), if its model can read images (for receipts):
+
+```
+MODEL_PROVIDER=openai
+OPENAI_BASE_URL=http://localhost:8000/v1   # the API root, without /chat/completions
+OPENAI_MODEL=Qwen3-VL-8B-Instruct
+```
+
+It gets the same prompts and answer schemas as Gemini. Servers that ignore `response_format`
+are fine: the schema is in the prompt, and an answer that isn't valid JSON is sent back once
+to be fixed. Reasoning models answer without thinking unless `OPENAI_THINKING=1`.
 
 ### Telegram (default)
 
@@ -79,7 +92,19 @@ without Gemini, so it gets faster and uses fewer free-tier calls over time. Item
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
 never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
 19:00 (Cairo). It lists each person with everything they owe and to whom; a 👍 on it marks
-all of that person's listed shares paid. Orders are deleted 2 days after everyone has paid ([data retention](docs/data-retention.md)).
+all of that person's listed shares paid. On WhatsApp the reminder mentions everyone it can
+match to an account (others are listed by the name written in the order); on Telegram it
+uses @usernames. The bot loads a WhatsApp group's member list when it first works there
+(and hourly after), so written names match people who never spoke (by full name, first name
+or username). When someone writes one of their own names beside an item ("latte (aloush)"
+from Abdallah Aloush), that name is remembered as theirs, unless it's another member's name
+too. Orders are deleted 2 days after everyone has paid ([data retention](docs/data-retention.md)).
+
+**Payment links.** When someone posts an InstaPay link (`https://ipn.eg/S/…`, or InstaPay's
+own "Click the link to send money to …" text), the bot saves it as theirs (or as the
+mentioned person's) and reacts 💳. It then shows the link on their splits and in reminders
+when they are owed money. A new link replaces the old one, and "forget my link" deletes it
+([data retention](docs/data-retention.md#payment-links)).
 
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay
@@ -104,7 +129,7 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 ```
 
 Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
-`bot/telegram`, `bot/whatsapp` chat platforms · `model/gemini` the LLM · `store/` SQLite ·
+`bot/telegram`, `bot/whatsapp` chat platforms · `model/gemini`, `model/openai` the LLM · `store/` SQLite ·
 `logx/` log format · `cmd/eval` LLM check · `main.go` wiring.
 
 Logs: [docs/logging.md](docs/logging.md) explains the levels, how to follow one message or
