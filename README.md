@@ -129,7 +129,7 @@ Runs the real Lamada lists and some free-text samples through the configured mod
 by default):
 
 ```sh
-docker compose run --rm --entrypoint /eval orderbot
+BUILD_TARGET=test docker compose run --build --rm --entrypoint /eval orderbot
 ```
 
 ## Develop
@@ -138,7 +138,13 @@ All Go tooling runs in Docker:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
+docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test -tags dev ./...  # with the testing commands
 ```
+
+**Deploy and test images.** `docker compose up -d --build` builds the deploy image: only the
+bot, without the testing commands (`DEV_IMPERSONATE`) or `/eval`. Test files never reach
+any image. For testing, put `BUILD_TARGET=test` in `.env`: that image is built with
+`-tags dev` and also has `/eval`. Remove it before deploying.
 
 Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
 `bot/telegram`, `bot/whatsapp` chat platforms · `model/` the LLM (`llm/` prompts and schemas,

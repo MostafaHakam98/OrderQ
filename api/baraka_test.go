@@ -46,16 +46,14 @@ const barakaFixed = `Order Baraka:
 func runBaraka(t *testing.T, list string, c []Candidate) (*harness, *Order) {
 	t.Helper()
 	h := newHarness(t)
-	h.b.dev = true
 	h.llm.fn = fakeListReader
-	me := Member{ID: "100", Name: "Abdallah"}
-	id := h.say(me, nil, func(m *Message) { m.Text = "as hakam: " + list })
+	id := h.sayAs("as hakam: "+list, nil)
 	if h.msg.reactions[id] != ReactOK {
 		t.Fatalf("list: %q %s", h.msg.reactions[id], h.why(id))
 	}
-	h.say(me, &Interpretation{Intent: IntentClose, Confident: true}, func(m *Message) { m.Text = "as hakam: khalas ordering" })
+	h.sayAs("as hakam: khalas ordering", &Interpretation{Intent: IntentClose, Confident: true})
 	h.llm.receipt = barakaReceipt(c)
-	id = h.say(me, nil, func(m *Message) { m.Text = "as aloush: receipt"; m.ImageID = "jpeg" })
+	id = h.sayAs("as aloush: receipt", nil, func(m *Message) { m.ImageID = "jpeg" })
 	if h.msg.reactions[id] != ReactOK {
 		t.Fatalf("receipt: %q %s", h.msg.reactions[id], h.why(id))
 	}

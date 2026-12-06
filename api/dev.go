@@ -1,3 +1,5 @@
+//go:build dev
+
 package api
 
 import (
@@ -5,6 +7,10 @@ import (
 	"regexp"
 	"strings"
 )
+
+// DevBuild says whether this binary has the testing commands
+// (Config.DevImpersonate). Only the test build has them: go build -tags dev.
+const DevBuild = true
 
 var impersonation = regexp.MustCompile(`(?is)^\s*as\s+([^:\n]{1,40}):\s*(.*)$`)
 

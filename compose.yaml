@@ -1,7 +1,9 @@
 services:
   orderbot:
-    build: .
-    image: orderbot
+    build:
+      context: .
+      target: ${BUILD_TARGET:-deploy} # "test" adds DEV_IMPERSONATE and /eval
+    image: orderbot:${BUILD_TARGET:-deploy}
     env_file: .env
     volumes:
       - data:/data

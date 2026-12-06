@@ -70,6 +70,10 @@ func run(log *slog.Logger, loc *time.Location) error {
 	}
 	dbPath := envOr("DB_PATH", "/data/orderbot.db")
 	dev := os.Getenv("DEV_IMPERSONATE") == "1"
+	if dev && !api.DevBuild {
+		log.Warn("DEV_IMPERSONATE ignored: this is a deploy build, without the testing commands", "fix", "BUILD_TARGET=test in .env, then docker compose up -d --build")
+		dev = false
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

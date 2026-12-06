@@ -81,14 +81,10 @@ func costaReceipt() Receipt {
 
 func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 	h := newHarness(t)
-	h.b.dev = true
 	h.llm.fn = fakeListReader
 	loc := h.b.loc
 	h.now = time.Date(2026, 12, 3, 8, 45, 0, 0, loc)
-	me := Member{ID: "100", Name: "Abdallah"}
-	post := func(text string) string {
-		return h.say(me, nil, func(m *Message) { m.Text = text })
-	}
+	post := func(text string) string { return h.sayAs(text, nil) }
 
 	posters := []string{"hakam", "yasmina", "menna", "heba"}
 	for i, l := range costaLists {
@@ -132,7 +128,7 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 
 	// Yasmina sends the receipt photo.
 	h.llm.receipt = costaReceipt()
-	id := h.say(me, nil, func(m *Message) { m.Text = "as yasmina: here's the receipt"; m.ImageID = "jpeg" })
+	id := h.sayAs("as yasmina: here's the receipt", nil, func(m *Message) { m.ImageID = "jpeg" })
 	if r := h.msg.reactions[id]; r != ReactOK {
 		t.Fatalf("receipt: %q %s", r, h.why(id))
 	}

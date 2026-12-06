@@ -13,6 +13,7 @@ Reactions can't be impersonated, so anything that needs a real 👍 is sent **as
 ## Setup
 
 1. In `.env`:
+   - `BUILD_TARGET=test` (the testing commands are only in the test image)
    - `DEV_IMPERSONATE=1`
    - `DEFAULT_CUTOFF_MINUTES=60`, so the orders without a cutoff stay open while you play.
      Put it back afterwards. **Check this one**: with a short default (like 2), orders
@@ -693,5 +694,5 @@ does yours, since you sent it.
 ## Done
 
 Put `.env` back: remove `DEFAULT_CUTOFF_MINUTES=60` (or set it back to what you had) and
-`DEV_IMPERSONATE=1`, then `docker compose up -d`. To also forget the test orders and the
+`DEV_IMPERSONATE=1` and `BUILD_TARGET=test`, then `docker compose up -d --build`. To also forget the test orders and the
 learned menus, repeat setup step 2.

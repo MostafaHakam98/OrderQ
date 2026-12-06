@@ -3,3 +3,7 @@
 *.db
 *.db-shm
 *.db-wal
+**/*_test.go
+docs
+assets
+*.md

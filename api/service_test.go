@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,19 @@ func (h *harness) say(from Member, in *Interpretation, opts ...func(*Message)) s
 	}
 	h.b.HandleMessage(context.Background(), m)
 	return m.MsgID
+}
+
+var asRe = regexp.MustCompile(`(?s)^as ([^:]+): (.*)$`)
+
+// sayAs sends "as <name>: <text>" as that person sent <text>, so one test can
+// play several people without the dev commands.
+func (h *harness) sayAs(text string, in *Interpretation, opts ...func(*Message)) string {
+	p := asRe.FindStringSubmatch(text)
+	if p == nil {
+		h.t.Fatalf("sayAs: %q has no \"as <name>:\"", text)
+	}
+	from := Member{ID: "p:" + p[1], Name: p[1]}
+	return h.say(from, in, append([]func(*Message){func(m *Message) { m.Text = p[2] }}, opts...)...)
 }
 
 func (h *harness) lastSent() sent { return h.msg.sent[len(h.msg.sent)-1] }
