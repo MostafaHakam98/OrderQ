@@ -58,9 +58,9 @@ func TestMatchReceiptExactUnitPrice(t *testing.T) {
 	}
 }
 
-// A closed order nobody splits (an abandoned or test order) is deleted a day
-// after closing, so it stops catching prices and totals meant for other orders.
-func TestClosedOrderExpiresAfterADay(t *testing.T) {
+// A closed order nobody splits is kept a week from opening, and records
+// when it closed.
+func TestClosedOrderKeptAWeek(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
 	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
@@ -69,15 +69,15 @@ func TestClosedOrderExpiresAfterADay(t *testing.T) {
 	if o.Status != StatusClosed || !o.ClosedAt.Equal(h.now) {
 		t.Fatalf("status %s, closed at %v", o.Status, o.ClosedAt)
 	}
-	h.now = h.now.Add(23 * time.Hour)
+	h.now = o.CreatedAt.Add(7*24*time.Hour - time.Minute)
 	h.b.Tick(context.Background())
 	if len(h.b.orders) != 1 {
-		t.Fatal("deleted before a day")
+		t.Fatal("deleted before a week")
 	}
-	h.now = h.now.Add(time.Hour)
+	h.now = h.now.Add(time.Minute)
 	h.b.Tick(context.Background())
 	if stored, _ := h.st.LoadOrders(); len(h.b.orders) != 0 || len(stored) != 0 {
-		t.Fatal("closed order kept past a day")
+		t.Fatal("closed order kept past a week")
 	}
 }
 

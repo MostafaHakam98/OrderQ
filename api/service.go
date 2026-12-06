@@ -22,10 +22,9 @@ const (
 	ReactOK   = "👍" // understood and applied; also the "I paid" reaction on the split
 	ReactHuh  = "🤔" // not understood / not allowed / LLM unavailable: nothing changed
 	ReactLook = "👀" // applied, but something needs attention
-	// Open orders are deleted retention after opening, closed ones that never
-	// get split closedFor after closing, settled ones settledFor after settling.
+	// Orders never split are deleted retention after opening; settled ones
+	// settledFor after settling.
 	retention  = 7 * 24 * time.Hour
-	closedFor  = 24 * time.Hour
 	settledFor = 2 * 24 * time.Hour
 	maxReasons = 500
 )
@@ -864,20 +863,13 @@ func (b *Service) Tick(ctx context.Context) {
 	b.orders = kept
 }
 
-// expired orders are deleted: settled ones settledFor after settling, closed
-// ones nobody split closedFor after closing (so test or abandoned orders stop
-// catching messages), open ones retention after opening.
+// expired orders are deleted: settled ones settledFor after settling, open
+// and closed ones that never got split retention after opening.
 func expired(o *Order, now time.Time) bool {
 	switch {
 	case !o.SettledAt.IsZero():
 		return now.Sub(o.SettledAt) >= settledFor
-	case o.Status == StatusClosed:
-		closed := o.ClosedAt
-		if closed.IsZero() { // closed before ClosedAt existed
-			closed = o.CreatedAt
-		}
-		return now.Sub(closed) >= closedFor
-	case o.Status == StatusOpen:
+	case o.Status == StatusOpen, o.Status == StatusClosed:
 		return now.Sub(o.CreatedAt) >= retention
 	}
 	return false

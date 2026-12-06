@@ -13,8 +13,7 @@ total, shares, who has paid) as JSON. The running bot also keeps a copy in memor
 | --- | --- |
 | Split and everyone has paid | 2 days after the last payment |
 | Cancelled, by the initiator or because it closed with no items | 2 days after it was cancelled |
-| Closed, never split (abandoned or test orders) | 1 day after it was closed |
-| Still open (normally closes itself at its cutoff) | One week after it was opened |
+| Open or closed, never split | One week after it was opened |
 | Split and someone still owes | Never automatically. It stays, with a daily reminder, until everyone has paid |
 
 During those 2 days, removing a 👍 still marks that person unpaid again and stops the
@@ -69,8 +68,8 @@ ordered what.
 
 - `Service.Tick` (`api/service.go`) runs every 15 seconds. It stamps `SettledAt` when an
   order becomes `settled` (and clears it if a payment is undone), then deletes orders
-  settled for `settledFor` (2 days), closed orders never split after `closedFor` (1 day),
-  and open orders after `retention` (7 days). See `expired`.
+  settled for `settledFor` (2 days), and orders never split after `retention` (7 days
+  from opening). See `expired`.
 - `Store.DeleteOrder` (`store/store.go`) removes the row.
 - `closeRequest` (`api/instapay.go`) deletes an Instapay request with `Store.DeleteRequest`
   when it's closed.

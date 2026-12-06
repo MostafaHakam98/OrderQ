@@ -38,7 +38,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Bot language | English (understands Arabic / Franco-Arabic input) |
 | Bot noise | React instead of sending messages wherever possible |
 | LLM error / quota exhausted | Retry up to `GEMINI_RETRIES` times (default 3, i.e. 4 attempts, after ~2 s, ~5 s, then ~10 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
-| Retention | Order data deleted 2 days after the order is settled (everyone paid, or cancelled). Closed orders never split are deleted 1 day after closing; open ones 1 week after opening. Orders where someone still owes stay (and get reminders) until everyone has paid. See [docs/data-retention.md](docs/data-retention.md) |
+| Retention | Order data deleted 2 days after the order is settled (everyone paid, or cancelled). Orders never split are deleted 1 week after opening. Orders where someone still owes stay (and get reminders) until everyone has paid. See [docs/data-retention.md](docs/data-retention.md) |
 | Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), name↔account links |
 | Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
 
@@ -206,7 +206,7 @@ SQLite, single file, pure-Go driver (`modernc.org/sqlite`, no cgo).
 - `orders(id, chat_id, created_at, data)`: the whole order (lines, prices, shares,
   payments) as one JSON value. Simpler than separate tables, and deleted as one row.
 
-A job (every 15 s, in memory) deletes orders settled (all paid, or cancelled) for 2 days, closed orders nobody split after 1 day, and open orders after 7 days. Orders someone still owes on are kept. Items and aliases are learned only when a total is
+A job (every 15 s, in memory) deletes orders settled (all paid, or cancelled) for 2 days, and orders never split 7 days after opening. Orders someone still owes on are kept. Items and aliases are learned only when a total is
 set, so only items from orders that actually happened are stored.
 
 ---
