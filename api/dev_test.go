@@ -76,7 +76,7 @@ func TestDevFlow(t *testing.T) {
 	h.say(me, nil, func(m *Message) { m.Text = "Instapay 50 please 🍩" })
 	as("remind", nil)
 	rem = h.msg.sent[len(h.msg.sent)-1]
-	if !strings.HasPrefix(rem.text, "Instapay reminder: 50.00 EGP to Abdallah") || len(h.b.requests) != 1 || !h.b.requests[0].NextAt.After(h.now) {
+	if !strings.HasPrefix(rem.text, "@all Instapay reminder: 50.00 EGP to Abdallah") || len(h.b.requests) != 1 || !h.b.requests[0].NextAt.After(h.now) {
 		t.Fatalf("instapay via remind:\n%s", rem.text)
 	}
 	h.react(me, rem.id, ReactOK)

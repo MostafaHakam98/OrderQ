@@ -133,8 +133,18 @@ func (b *Service) remindRequestsNow(ctx context.Context, chatID string) bool {
 	return sent
 }
 
+// sendRequestReminder posts a reminder that mentions the payee and everyone
+// in the chat, where the platform can.
 func (b *Service) sendRequestReminder(ctx context.Context, r *Request) {
-	id, err := b.msg.SendText(ctx, r.ChatID, requestText(r, b.loc))
+	var id string
+	var err error
+	if mn, ok := b.msg.(Mentioner); ok && r.Payee.ID != "" {
+		id, err = mn.SendMentions(ctx, r.ChatID, requestText(r, mn.MentionText(r.Payee)), []string{r.Payee.ID}, true)
+	} else if ok {
+		id, err = mn.SendMentions(ctx, r.ChatID, requestText(r, payeeText(r)), nil, true)
+	} else {
+		id, err = b.msg.SendText(ctx, r.ChatID, requestText(r, payeeText(r)))
+	}
 	if err != nil {
 		b.log.Error("send request reminder", "err", err)
 		return
@@ -202,22 +212,25 @@ func (b *Service) loadRequests() error {
 	return nil
 }
 
-// requestText is the reminder, e.g.
+// requestText is the reminder. who is how the text names the payee, e.g.
 //
-//	Instapay reminder: 50.00 EGP to @abdallah (asked 3 Dec).
+//	@all Instapay reminder: 50.00 EGP to @abdallah.
 //	@abdallah, react 👍 here once everyone has paid.
-func requestText(r *Request, loc *time.Location) string {
-	who := r.Payee.Name
-	if r.Payee.Username != "" {
-		who = "@" + r.Payee.Username
-	}
-	if who == "" { // mentioned on WhatsApp by someone the bot hasn't seen yet
-		who = "the person " + r.Sender + " mentioned"
-	}
+func requestText(r *Request, who string) string {
 	amount := ""
 	if r.Amount > 0 {
 		amount = egp(r.Amount) + " EGP "
 	}
-	return fmt.Sprintf("Instapay reminder: %sto %s (asked %s).\n%s, react 👍 here once everyone has paid.",
-		amount, who, r.CreatedAt.In(loc).Format("2 Jan"), who)
+	return fmt.Sprintf("@all Instapay reminder: %sto %s.\n%s, react 👍 here once everyone has paid.", amount, who, who)
+}
+
+// payeeText names the payee in plain text: @username, else their name.
+func payeeText(r *Request) string {
+	switch {
+	case r.Payee.Username != "":
+		return "@" + r.Payee.Username
+	case r.Payee.Name != "":
+		return r.Payee.Name
+	}
+	return "the person " + r.Sender + " mentioned" // only without a Mentioner
 }

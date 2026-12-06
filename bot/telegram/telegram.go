@@ -170,6 +170,21 @@ func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error
 	return err
 }
 
+// MentionText writes m as @username when they have one (that notifies them),
+// else their name.
+func (c *Client) MentionText(m api.Member) string {
+	if m.Username != "" {
+		return "@" + m.Username
+	}
+	return m.Name
+}
+
+// SendMentions sends text as it is: a bot can't mention everyone on Telegram,
+// and @usernames in the text already notify.
+func (c *Client) SendMentions(ctx context.Context, chatID, text string, _ []string, _ bool) (string, error) {
+	return c.SendText(ctx, chatID, text)
+}
+
 // React sets the bot's reaction on a message.
 func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 	return c.call(ctx, "setMessageReaction", map[string]any{"chat_id": chatID, "message_id": msgID,

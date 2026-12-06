@@ -139,6 +139,17 @@ type Store interface {
 	NameLinks(chatID string) (map[string]string, error)
 }
 
+// Mentioner is optional for a Chat: it sends messages whose mentions notify
+// people, including everyone in the chat at once.
+type Mentioner interface {
+	// MentionText is how text refers to m so that, sent with SendMentions,
+	// the mention notifies them.
+	MentionText(m Member) string
+	// SendMentions sends text that mentions the accounts in ids, and everyone
+	// in the chat if all is set.
+	SendMentions(ctx context.Context, chatID, text string, ids []string, all bool) (msgID string, err error)
+}
+
 // ImageFetcher is optional for a Chat: it downloads a photo by id.
 type ImageFetcher interface {
 	FetchImage(ctx context.Context, imageID string) (data []byte, mime string, err error)

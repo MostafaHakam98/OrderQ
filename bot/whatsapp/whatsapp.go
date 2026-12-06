@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -247,6 +248,56 @@ func (c *Client) SendText(ctx context.Context, chatID, text string) (string, err
 	}
 	resp, err := c.cli.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
 	return resp.ID, err
+}
+
+// MentionText writes m as WhatsApp expects in text: "@" and the number (or
+// LID) of their account, which the app shows as their name.
+func (c *Client) MentionText(m api.Member) string {
+	if j, err := types.ParseJID(m.ID); err == nil && j.User != "" {
+		return "@" + j.User
+	}
+	return m.Name
+}
+
+// SendMentions sends text that mentions ids and, if all is set, every group
+// member: they are all in the message's mention list, so they get notified
+// even though the text only shows "@all".
+func (c *Client) SendMentions(ctx context.Context, chatID, text string, ids []string, all bool) (string, error) {
+	c.stopTyping(chatID)
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return "", err
+	}
+	if all && jid.Server == types.GroupServer {
+		info, err := c.cli.GetGroupInfo(ctx, jid)
+		if err != nil {
+			c.log.Error("group members for @all", "err", err) // still send, mentioning ids only
+		} else {
+			for _, p := range info.Participants {
+				ids = append(ids, p.JID.ToNonAD().String())
+			}
+		}
+	}
+	resp, err := c.cli.SendMessage(ctx, jid, mentionMessage(text, ids, c.self()))
+	return resp.ID, err
+}
+
+// mentionMessage is a text message mentioning ids (once each, never the bot).
+func mentionMessage(text string, ids []string, self []string) *waE2E.Message {
+	var mentioned []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		j, err := types.ParseJID(id)
+		if err != nil || seen[id] || slices.Contains(self, j.User) {
+			continue
+		}
+		seen[id] = true
+		mentioned = append(mentioned, id)
+	}
+	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text:        proto.String(text),
+		ContextInfo: &waE2E.ContextInfo{MentionedJID: mentioned},
+	}}
 }
 
 // EditText edits one of the bot's own messages.

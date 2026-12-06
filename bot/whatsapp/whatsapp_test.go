@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+
+	"orderbot/api"
 )
 
 func newTestClient(t *testing.T) *Client {
@@ -127,5 +130,25 @@ func TestTypingStops(t *testing.T) {
 	c.React(context.Background(), chat, "unknown", "👍")
 	if pending() {
 		t.Fatal("typing still on after the bot reacted")
+	}
+}
+
+func TestMentions(t *testing.T) {
+	c := newTestClient(t)
+	if got := c.MentionText(api.Member{ID: "201222222222@s.whatsapp.net", Name: "Youssef"}); got != "@201222222222" {
+		t.Fatalf("mention text %q", got)
+	}
+	if got := c.MentionText(api.Member{Name: "Youssef"}); got != "Youssef" {
+		t.Fatalf("no account: %q", got)
+	}
+	// Payee plus every member (@all): each once, never the bot itself.
+	m := mentionMessage("@all Instapay reminder: to @201222222222.", []string{
+		"201222222222@s.whatsapp.net", "201111111111@s.whatsapp.net", "201222222222@s.whatsapp.net",
+		"201000000000@s.whatsapp.net", "99999@lid", "55555@lid",
+	}, c.self())
+	got := m.GetExtendedTextMessage().GetContextInfo().GetMentionedJID()
+	want := []string{"201222222222@s.whatsapp.net", "201111111111@s.whatsapp.net", "55555@lid"}
+	if m.GetExtendedTextMessage().GetText() != "@all Instapay reminder: to @201222222222." || !slices.Equal(got, want) {
+		t.Fatalf("mentions %v, want %v", got, want)
 	}
 }

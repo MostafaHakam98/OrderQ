@@ -17,7 +17,7 @@ func (h *harness) react(from Member, msgID string, emoji string) {
 func (h *harness) reminders() []sent {
 	var out []sent
 	for _, s := range h.msg.sent {
-		if strings.HasPrefix(s.text, "Instapay reminder") {
+		if strings.HasPrefix(s.text, "@all Instapay reminder") {
 			out = append(out, s)
 		}
 	}
@@ -82,7 +82,7 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 	h.tickUntil(h.now.Add(3 * time.Hour))
-	if rems := h.reminders(); len(rems) != 1 || !strings.HasPrefix(rems[0].text, "Instapay reminder: to @youssef_ouf") {
+	if rems := h.reminders(); len(rems) != 1 || !strings.HasPrefix(rems[0].text, "@all Instapay reminder: to @youssef_ouf") {
 		t.Fatalf("reminders: %+v", rems)
 	}
 	// 👍 from youssef on the original message closes it.
@@ -158,5 +158,36 @@ func TestInstapayNotARequest(t *testing.T) {
 	}
 	if len(h.b.requests) != 0 {
 		t.Fatalf("requests: %+v", h.b.requests)
+	}
+}
+
+// mentioner is a chat that can mention people (like WhatsApp).
+type mentioner struct {
+	*fakeMessenger
+	ids []string
+	all bool
+}
+
+func (m *mentioner) MentionText(p Member) string { return "@" + strings.Split(p.ID, "@")[0] }
+
+func (m *mentioner) SendMentions(ctx context.Context, chat, text string, ids []string, all bool) (string, error) {
+	m.ids, m.all = ids, all
+	return m.SendText(ctx, chat, text)
+}
+
+// With a chat that can mention, the reminder mentions the payee directly, even
+// one the bot has never seen, and everyone in the chat.
+func TestInstapayRemindersMention(t *testing.T) {
+	h := newHarness(t)
+	mn := &mentioner{fakeMessenger: h.msg}
+	h.b.msg = mn
+	h.say(ali, nil, text("Instapay @201222222222 ya shbab"), func(m *Message) {
+		m.Mentions = []Member{{ID: "201222222222@s.whatsapp.net"}}
+	})
+	h.b.remindRequestsNow(context.Background(), "g")
+	rems := h.reminders()
+	want := "@all Instapay reminder: to @201222222222.\n@201222222222, react 👍 here once everyone has paid."
+	if len(rems) != 1 || rems[0].text != want || !mn.all || len(mn.ids) != 1 || mn.ids[0] != "201222222222@s.whatsapp.net" {
+		t.Fatalf("reminder %+v, ids %v, all %v", rems, mn.ids, mn.all)
 	}
 }
