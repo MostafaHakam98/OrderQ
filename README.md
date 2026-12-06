@@ -81,11 +81,16 @@ Data lives in the `data` Docker volume (SQLite files).
 
 The first time OrderQ sees a message in a group, it introduces itself once:
 
-> 👋 I'm OrderQ. To start an order, mention me: "@OrderQ order from Costa, close in 30 min".
-> I'll combine everyone's items, split the receipt, and remind whoever still owes. Message
-> me privately for help.
+> 👋 I'm OrderQ. I combine everyone's items, split the receipt, and remind whoever still owes.
+>
+> OrderQ in 3 lines:
+> 1. Start by mentioning me: "@OrderQ order from baraka, cutoff 2pm"
+> 2. Reply to the order (its first message or anyone's items) with yours, quantity first: "2x 3 strips spicy". For someone else: "1x ranch sauce (hussein)"
+> 3. Different options, different lines: "1x 5 strips" and "1x 5 strips spicy"
+>
+> 🔒 closes it, 👍 on the split means paid.
 
-Any private message gets the 3 rules of ordering; [docs/how-to-order.md](docs/how-to-order.md),
+Any private message gets the same 3 rules; [docs/how-to-order.md](docs/how-to-order.md),
 to share with the group, has them with a reference for whoever runs an order. They ask
 people to start an order by mentioning the bot, and to reply to it with just their items,
 which keeps every item with its order.

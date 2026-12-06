@@ -9,11 +9,10 @@ import (
 const Name = "OrderQ"
 
 // introText is posted once in each group, the first time the bot sees a
-// message there.
+// message there: what the bot does, then the rules (helpText).
 func (svc *Service) introText() string {
-	return fmt.Sprintf("👋 I'm %s. To start an order, mention me: \"@%s order from Costa, close in 30 min\". "+
-		"I'll combine everyone's items, split the receipt, and remind whoever still owes. Message me privately for help.",
-		Name, svc.username)
+	return fmt.Sprintf("👋 I'm %s. I combine everyone's items, split the receipt, and remind whoever still owes.\n\n", Name) +
+		svc.helpText()
 }
 
 // helpText answers any private message: the few rules that make orders work

@@ -19,7 +19,7 @@ func TestIntroducesItselfOncePerGroup(t *testing.T) {
 	}
 
 	h.say(ali, nil, inNew)
-	if intros() != 1 || !strings.Contains(h.msg.sent[0].text, `"@orderbot order from Costa`) {
+	if intros() != 1 || !strings.Contains(h.msg.sent[0].text, `"@orderbot order from baraka`) {
 		t.Fatalf("first message: %d intros, sent %v", intros(), h.msg.sent)
 	}
 	h.say(omar, nil, inNew)
