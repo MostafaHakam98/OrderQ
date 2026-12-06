@@ -105,4 +105,7 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 
 Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
 `bot/telegram`, `bot/whatsapp` chat platforms · `model/gemini` the LLM · `store/` SQLite ·
-`cmd/eval` LLM check · `main.go` wiring.
+`logx/` log format · `cmd/eval` LLM check · `main.go` wiring.
+
+Logs: [docs/logging.md](docs/logging.md) explains the levels, how to follow one message or
+order, and which lines point to bugs. `LOG_LEVEL=debug` shows every message and reaction.

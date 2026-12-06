@@ -18,6 +18,10 @@
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
 //	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali, "remind" sends the
 //	                        payment reminder now (never in real groups)
+//	LOG_LEVEL               debug, info (default), warn or error
+//	LOG_COLOR               1 = colored logs, 0 = plain (default: colored on a terminal)
+//
+// Logs: see docs/logging.md.
 package main
 
 import (
@@ -34,14 +38,24 @@ import (
 
 	"orderbot/api"
 	"orderbot/bot"
+	"orderbot/logx"
 	"orderbot/model/gemini"
 	"orderbot/store"
 )
 
 func main() {
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	cairo, err := time.LoadLocation("Africa/Cairo")
+	if err != nil {
+		cairo = time.UTC
+	}
+	log, err := logx.FromEnv(cairo)
+	if err != nil {
+		log = logx.New(os.Stderr, logx.Options{Location: cairo})
+		log.Error("fatal: bad config", "err", err)
+		os.Exit(1)
+	}
 	if err := run(log); err != nil {
-		log.Error("fatal", "err", err)
+		log.Error("fatal: bot stopped", "err", err)
 		os.Exit(1)
 	}
 }
@@ -76,9 +90,10 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	log.Info("connecting", "platform", envOr("PLATFORM", "telegram"))
 	name, err := platform.Connect(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("connect: %w", err)
 	}
 
 	// model: the LLM.
@@ -88,7 +103,7 @@ func run(log *slog.Logger) error {
 	// api: the order logic, with its store.
 	st, err := store.Open(dbPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("open %s: %w", dbPath, err)
 	}
 	defer st.Close()
 	cutoff := time.Duration(cutoffMinutes) * time.Minute
@@ -116,7 +131,7 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	platform.Run(ctx, service)
-	log.Info("stopped")
+	log.Info("stopped", "reason", context.Cause(ctx))
 	return nil
 }
 

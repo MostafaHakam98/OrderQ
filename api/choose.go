@@ -30,7 +30,7 @@ func (b *Service) askWhichOrder(ctx context.Context, p *pendingChoice) {
 	p.created = b.now()
 	id, err := b.msg.SendText(ctx, p.msg.ChatID, choiceText(p, b.loc, ""))
 	if err != nil {
-		b.log.Error("ask which order", "err", err)
+		b.log.Error("send \"which order?\" failed", "impact", "message not applied, sender saw 🤔", "err", err)
 		b.fail(ctx, p.msg, "Which order is this for? Send it as a reply to the order's first message.")
 		return
 	}
@@ -40,6 +40,7 @@ func (b *Service) askWhichOrder(ctx context.Context, p *pendingChoice) {
 		}
 	}
 	b.pending[p.msg.ChatID+"/"+id] = p
+	b.log.Info("asked which order", "kind", p.kind, "candidates", len(p.orders), "question_msg", id)
 }
 
 func choiceText(p *pendingChoice, loc *time.Location, picked string) string {
@@ -83,6 +84,7 @@ func (b *Service) answerChoice(ctx context.Context, m Message) bool {
 		return false
 	}
 	if m.From.ID != p.msg.From.ID && !b.dev {
+		b.log.Debug("\"which order?\" answered by someone else, ignored", "from", m.From.ID)
 		return true // only the person who sent the message picks; ignore others
 	}
 	o := pickOrder(strings.TrimSpace(m.Text), p.orders)
@@ -96,8 +98,9 @@ func (b *Service) answerChoice(ctx context.Context, m Message) bool {
 	}
 	delete(b.pending, key)
 	if err := b.msg.EditText(ctx, m.ChatID, m.ReplyToMsgID, choiceText(p, b.loc, fmt.Sprintf("%s (%s)", o.Restaurant, o.InitiatorName))); err != nil {
-		b.log.Error("edit choice", "err", err)
+		b.log.Error("edit \"which order?\" failed", "impact", "question doesn't show the pick", "err", err)
 	}
+	b.log.Info("order chosen", "order", o.ref(), "kind", p.kind, "original_msg", p.msg.MsgID)
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 	switch p.kind {
 	case "list":

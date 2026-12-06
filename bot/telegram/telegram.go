@@ -232,7 +232,7 @@ func (c *Client) Run(ctx context.Context, h api.Handler) {
 			"allowed_updates": []string{"message", "message_reaction"}}, &updates)
 		if err != nil {
 			if ctx.Err() == nil {
-				c.log.Error("getUpdates", "err", err)
+				c.log.Error("telegram poll failed", "retry_in", 3*time.Second, "err", err)
 				select {
 				case <-ctx.Done():
 				case <-time.After(3 * time.Second):

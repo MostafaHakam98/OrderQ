@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -61,7 +62,8 @@ type Service struct {
 	loc      *time.Location
 	now      func() time.Time
 	rnd      *rand.Rand
-	log      *slog.Logger
+	base     *slog.Logger // the configured logger
+	log      *slog.Logger // base, scoped to the event being handled (see scope)
 
 	dev           bool
 	defaultCutoff time.Duration
@@ -97,6 +99,7 @@ func New(c Config) (*Service, error) {
 	if b.log == nil {
 		b.log = slog.Default()
 	}
+	b.base = b.log
 	stored, err := b.st.LoadOrders()
 	if err != nil {
 		return nil, err
@@ -104,7 +107,7 @@ func New(c Config) (*Service, error) {
 	for id, data := range stored {
 		o := &Order{}
 		if err := json.Unmarshal(data, o); err != nil {
-			b.log.Error("skip unreadable order", "id", id, "err", err)
+			b.log.Error("stored order unreadable, skipped", "order_id", id, "err", err)
 			continue
 		}
 		o.ID = id
@@ -118,6 +121,7 @@ func New(c Config) (*Service, error) {
 		return nil, err
 	}
 	sort.Slice(b.requests, func(i, j int) bool { return b.requests[i].ID < b.requests[j].ID })
+	b.log.Info("state loaded", "orders", len(b.orders), "requests", len(b.requests))
 	return b, nil
 }
 
@@ -125,14 +129,18 @@ func New(c Config) (*Service, error) {
 func (b *Service) HandleMessage(ctx context.Context, m Message) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	defer b.scope("message", "chat", m.ChatID, "msg", m.MsgID)()
 	if m.Private || m.From.ID == "" {
 		return
 	}
+	b.log.Debug("message in", "photo", m.ImageID != "", "to_bot", m.MentionsBot || m.ReplyToBot,
+		"reply_to", m.ReplyToMsgID, "chars", len([]rune(m.Text)))
 	if b.dev {
 		if p := impersonation.FindStringSubmatch(m.Text); p != nil {
 			name := clean(p[1])
 			m.From = Member{ID: "dev:" + norm(name), Name: name}
 			m.Text = p[2]
+			b.log.Info("dev: acting as someone else", "as", m.From.ID)
 			if cmd := norm(m.Text); cmd == "paid" || cmd == "unpaid" {
 				b.remember(m.ChatID, m.From)
 				for i := len(b.orders) - 1; i >= 0; i-- {
@@ -147,6 +155,7 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 		// "remind" (or "as <name>: remind") sends this chat's payment and
 		// Instapay reminders now, without changing when the next ones go out.
 		if norm(m.Text) == "remind" {
+			b.log.Info("dev: reminders requested")
 			orders := b.remindChat(ctx, m.ChatID)
 			if !b.remindRequestsNow(ctx, m.ChatID) && !orders {
 				b.send(ctx, m.ChatID, "Nobody owes anything here, so there's no reminder to send.")
@@ -159,6 +168,7 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 	text := strings.TrimSpace(m.Text)
 	if text == "?" && m.ReplyToMsgID != "" {
 		if r, ok := b.reasons[m.ChatID+"/"+m.ReplyToMsgID]; ok {
+			b.log.Info("explained a failure", "about_msg", m.ReplyToMsgID)
 			b.send(ctx, m.ChatID, r)
 		}
 		return
@@ -183,6 +193,7 @@ func (b *Service) HandleMessage(ctx context.Context, m Message) {
 	}
 	if !m.MentionsBot && !m.ReplyToBot {
 		if len(active) == 0 || !looksLikeOrder(text, b.activeItems(active)) {
+			b.log.Debug("ignored: chatter", "active_orders", len(active))
 			return // chatter: not worth an LLM call
 		}
 	}
@@ -202,10 +213,11 @@ func (b *Service) interpret(ctx context.Context, m Message, c Context) (Interpre
 	took := time.Since(started).Round(100 * time.Millisecond)
 	stopTyping()
 	if err != nil {
-		b.log.Error("llm", "took", took, "err", err)
+		b.log.Error("llm failed", "took", took, "impact", "message not handled, sender saw 🤔", "err", err)
 		return in, err
 	}
-	b.log.Info("interpreted", "chat", m.ChatID, "msg", m.MsgID, "intent", in.Intent, "confident", in.Confident, "took", took)
+	b.log.Info("interpreted", "intent", in.Intent, "confident", in.Confident, "order_ref", in.OrderRef,
+		"lines", len(in.Lines), "ops", len(in.Ops), "prices", len(in.Prices), "took", took)
 	return in, nil
 }
 
@@ -275,6 +287,7 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList, forced 
 			return
 		}
 		if len(in.Lines) == 0 || (!in.Confident && len(in.Lines) != len(unknown)) {
+			b.log.Warn("llm misread list", "unknown_lines", len(unknown), "llm_lines", len(in.Lines), "confident", in.Confident)
 			b.fail(ctx, m, "I couldn't read some lines of that list.")
 			return
 		}
@@ -284,6 +297,7 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList, forced 
 				learnPhrase(rl.Lines[i], in.Lines[j], phrases)
 			}
 		} else { // the LLM merged or split lines: use its reading, but don't learn from it
+			b.log.Debug("llm merged or split list lines", "unknown_lines", len(unknown), "llm_lines", len(in.Lines))
 			var merged []ItemLine
 			for i, l := range lines {
 				if l.Item != "" || !contains(unknown, i) {
@@ -294,6 +308,7 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList, forced 
 		}
 	}
 
+	opened := o == nil
 	if o == nil {
 		o = b.newOrder(m, name)
 	}
@@ -312,6 +327,11 @@ func (b *Service) handleList(ctx context.Context, m Message, rl rawList, forced 
 		b.reason(m, "I kept lines from other people that your list left out. They can remove their own lines.")
 	}
 	b.save(o)
+	if opened {
+		b.log.Info("order opened", "order", o.ref(), "via", "list", "closes", closesLog(o, b.defaultCutoff))
+	}
+	b.log.Info("list applied", "order", o.ref(), "list_lines", len(lines), "read_by_llm", len(unknown),
+		"order_lines", len(o.Lines), "kept_others", reaction == ReactLook)
 	b.react(ctx, m.ChatID, m.MsgID, reaction)
 }
 
@@ -383,6 +403,7 @@ func contains(xs []int, x int) bool {
 // forced is the order picked in answer to "which order?" (or nil).
 func (b *Service) apply(ctx context.Context, m Message, in Interpretation, active []*Order, forced *Order) {
 	if in.Intent == IntentNone || in.Intent == "" {
+		b.log.Debug("nothing to do", "intent", in.Intent)
 		return
 	}
 	if in.Intent == IntentOpenOrder && !m.MentionsBot && !m.ReplyToBot {
@@ -406,10 +427,11 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 			return
 		}
 		if err := b.st.LinkName(m.ChatID, name, m.From.ID); err != nil {
-			b.log.Error("link name", "err", err)
+			b.log.Error("store: link name failed", "impact", "identity not saved", "err", err)
 			b.fail(ctx, m, "I couldn't save that.")
 			return
 		}
+		b.log.Info("identity linked")
 		b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 		return
 	}
@@ -422,6 +444,7 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 		if len(candidates) > 1 {
 			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "message", in: in, orders: candidates})
 		} else {
+			b.log.Debug("no order fits", "intent", in.Intent, "order_ref", in.OrderRef, "active_orders", len(active))
 			b.fail(ctx, m, "There's no open order for that. Start one with a list like \"Costa order:\" or by mentioning me.")
 		}
 		return
@@ -457,11 +480,13 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 				var restored []*Line
 				_ = json.Unmarshal(before, &restored)
 				o.Lines, o.Edits = restored, o.Edits[:edits]
+				b.log.Debug("ops didn't match the order", "order", o.ref(), "ops", len(in.Ops))
 				b.fail(ctx, m, "I couldn't match that to the order (which item, or whose?).")
 				return
 			}
 		}
 		b.save(o)
+		b.log.Info("order changed", "order", o.ref(), "intent", in.Intent, "lines", len(o.Lines), "kept_others", reaction == ReactLook)
 		b.react(ctx, m.ChatID, m.MsgID, reaction)
 
 	case IntentClose:
@@ -473,7 +498,7 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 			b.fail(ctx, m, fmt.Sprintf("The %s order is empty.", o.Restaurant))
 			return
 		}
-		b.close(ctx, o)
+		b.close(ctx, o, "initiator")
 
 	case IntentCancel:
 		if o.Status != StatusOpen && o.Status != StatusClosed {
@@ -482,6 +507,7 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 		}
 		o.Status = StatusCancelled
 		b.save(o)
+		b.log.Info("order cancelled", "order", o.ref(), "by", "initiator")
 		b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 
 	case IntentRename, IntentMerge:
@@ -494,6 +520,7 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 			return
 		}
 		b.save(o)
+		b.log.Info("order lines edited", "order", o.ref(), "intent", in.Intent)
 		b.refreshSummary(ctx, o)
 		b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 
@@ -519,7 +546,9 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 			o.Total, o.Delivery = piasters(in.Total), piasters(in.Delivery)
 		}
 		b.save(o)
-		if missing := missingPrices(o); len(missing) > 0 {
+		missing := missingPrices(o)
+		b.log.Info("prices set", "order", o.ref(), "priced", len(in.Prices), "missing", len(missing), "has_total", o.Total > 0)
+		if len(missing) > 0 {
 			if in.Total > 0 {
 				b.fail(ctx, m, "Prices are still missing for lines "+joinInts(missing)+".")
 			} else {
@@ -533,12 +562,14 @@ func (b *Service) apply(ctx context.Context, m Message, in Interpretation, activ
 		}
 		o.Notes = nil
 		if err := b.postSplit(ctx, o, true); err != nil {
+			b.log.Warn("split failed", "order", o.ref(), "err", err)
 			b.fail(ctx, m, "I couldn't split it: "+err.Error()+".")
 			return
 		}
 		b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 
 	default:
+		b.log.Error("unhandled intent", "intent", in.Intent, "impact", "sender saw 🤔")
 		b.fail(ctx, m, "I wasn't sure what you meant, so I didn't change anything.")
 	}
 }
@@ -557,8 +588,11 @@ func (b *Service) open(ctx context.Context, m Message, in Interpretation) {
 		fmt.Sscan(c[1], &h)
 		fmt.Sscan(c[2], &mi)
 		o.ClosesAt = cutoffTime(b.now(), b.loc, h, mi)
+	} else if in.Cutoff != "" {
+		b.log.Warn("cutoff not understood, using the default", "cutoff", in.Cutoff, "default", b.defaultCutoff)
 	}
 	b.save(o)
+	b.log.Info("order opened", "order", o.ref(), "via", "mention", "closes", closesLog(o, b.defaultCutoff))
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
@@ -570,15 +604,17 @@ func (b *Service) newOrder(m Message, restaurant string) *Order {
 	return o
 }
 
-func (b *Service) close(ctx context.Context, o *Order) {
+// close closes o and posts its summary. by is who closed it, for the log.
+func (b *Service) close(ctx context.Context, o *Order, by string) {
 	o.Status = StatusClosed
 	o.ClosedAt = b.now()
 	id, err := b.msg.SendText(ctx, o.ChatID, summaryText(o, b.resolver(o.ChatID)))
 	if err != nil {
-		b.log.Error("send summary", "err", err)
+		b.log.Error("send summary failed", "order", o.ref(), "impact", "order closed but nobody was shown the summary", "err", err)
 	}
 	o.SummaryMsgID = id
 	b.save(o)
+	b.log.Info("order closed", "order", o.ref(), "by", by, "lines", len(o.Lines), "summary_msg", id)
 }
 
 func (b *Service) refreshSummary(ctx context.Context, o *Order) {
@@ -586,7 +622,7 @@ func (b *Service) refreshSummary(ctx context.Context, o *Order) {
 		return
 	}
 	if err := b.msg.EditText(ctx, o.ChatID, o.SummaryMsgID, summaryText(o, b.resolver(o.ChatID))); err != nil {
-		b.log.Error("edit summary", "err", err)
+		b.log.Error("edit summary failed", "order", o.ref(), "impact", "summary shows old lines", "err", err)
 	}
 }
 
@@ -657,6 +693,7 @@ func (b *Service) postSplit(ctx context.Context, o *Order, learnNames bool) erro
 	if first {
 		id, err := b.msg.SendText(ctx, o.ChatID, splitText(o))
 		if err != nil {
+			b.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
 			return fmt.Errorf("sending failed")
 		}
 		o.SplitMsgID = id
@@ -664,9 +701,14 @@ func (b *Service) postSplit(ctx context.Context, o *Order, learnNames bool) erro
 			b.learn(o)
 		}
 	} else if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
-		b.log.Error("edit split", "err", err)
+		b.log.Error("edit split failed", "order", o.ref(), "impact", "split message shows old amounts", "err", err)
 	}
 	b.save(o)
+	event := "split updated"
+	if first {
+		event = "split posted"
+	}
+	b.log.Info(event, "order", o.ref(), "shares", len(o.Shares), "unpaid", unpaid(o), "split_msg", o.SplitMsgID)
 	return nil
 }
 
@@ -742,7 +784,7 @@ func (b *Service) learn(o *Order) {
 		}
 	}
 	if err := b.st.Learn(o.Restaurant, items, aliases); err != nil {
-		b.log.Error("learn", "err", err)
+		b.log.Error("store: learn items failed", "order", o.ref(), "impact", "item names not remembered", "err", err)
 	}
 }
 
@@ -750,6 +792,8 @@ func (b *Service) learn(o *Order) {
 func (b *Service) HandleReaction(ctx context.Context, r Reaction) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	defer b.scope("reaction", "chat", r.ChatID, "msg", r.MsgID)()
+	b.log.Debug("reaction in", "emoji", r.Emoji, "added", r.Added)
 	b.reaction(ctx, r)
 }
 
@@ -774,7 +818,10 @@ func (b *Service) reaction(ctx context.Context, r Reaction) {
 		return
 	}
 	if s := b.shareFor(o, r.From); s != nil {
-		b.setPaid(ctx, o, s, r.Added)
+		b.setPaid(ctx, o, s, r.Added, "split")
+	} else {
+		b.log.Warn("thumbs-up matched no share", "order", o.ref(), "from", r.From.ID,
+			"impact", "payment not recorded; the person may need to say \"I'm <name>\"")
 	}
 }
 
@@ -809,6 +856,7 @@ func (b *Service) shareFor(o *Order, m Member) *Share {
 func (b *Service) Tick(ctx context.Context) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	defer b.scope("tick")()
 	now := b.now()
 
 	for _, o := range b.orders {
@@ -825,18 +873,21 @@ func (b *Service) Tick(ctx context.Context) {
 		if len(o.Lines) == 0 {
 			o.Status = StatusCancelled
 			b.save(o)
+			b.log.Info("order cancelled", "order", o.ref(), "by", "cutoff", "reason", "empty at cutoff", "chat", o.ChatID)
 			continue
 		}
-		b.close(ctx, o)
+		b.close(ctx, o, "cutoff")
 	}
 
 	if b.nextReminder.IsZero() {
 		b.nextReminder = b.pickReminder(now)
+		b.log.Info("next payment reminder", "at", b.nextReminder)
 	}
 	if !now.Before(b.nextReminder) {
 		b.remind(ctx)
 		d := now.In(b.loc).AddDate(0, 0, 1)
 		b.nextReminder = b.pickReminder(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, b.loc))
+		b.log.Info("next payment reminder", "at", b.nextReminder)
 	}
 
 	b.remindRequests(ctx, now)
@@ -847,16 +898,20 @@ func (b *Service) Tick(ctx context.Context) {
 		if s := settled(o); s == o.SettledAt.IsZero() {
 			if s {
 				o.SettledAt = now
+				b.log.Info("order settled", "order", o.ref(), "status", o.Status, "delete_at", now.Add(settledFor))
 			} else {
 				o.SettledAt = time.Time{}
+				b.log.Info("order unsettled", "order", o.ref(), "reason", "a payment was undone")
 			}
 			b.save(o)
 		}
 		if expired(o, now) {
 			if err := b.st.DeleteOrder(o.ID); err != nil {
-				b.log.Error("delete order", "err", err)
+				b.log.Error("store: delete order failed", "order", o.ref(), "impact", "kept past retention, will retry", "err", err)
 				kept = append(kept, o)
+				continue
 			}
+			b.log.Info("order deleted", "order", o.ref(), "status", o.Status, "reason", "retention")
 			continue
 		}
 		kept = append(kept, o)
@@ -944,9 +999,10 @@ func (b *Service) remindChat(ctx context.Context, chatID string) bool {
 	text, listed := reminderText(owing, b.initiator)
 	id, err := b.msg.SendText(ctx, chatID, text)
 	if err != nil {
-		b.log.Error("send reminder", "err", err)
+		b.log.Error("send payment reminder failed", "chat", chatID, "orders", len(owing), "impact", "no reminder today", "err", err)
 		return true
 	}
+	b.log.Info("payment reminder sent", "chat", chatID, "orders", len(owing), "unpaid", len(listed), "reminder_msg", id)
 	for _, s := range listed {
 		s.Reminders = append(s.Reminders, id)
 	}
@@ -960,7 +1016,7 @@ func (b *Service) remindChat(ctx context.Context, chatID string) bool {
 // marks paid (or unpaid) every share of the reactor's that the reminder
 // listed. It reports whether the message was a payment reminder.
 func (b *Service) reminderPaid(ctx context.Context, r Reaction) bool {
-	found := false
+	found, matched := false, false
 	for _, o := range b.orders {
 		if o.ChatID != r.ChatID || o.Status != StatusSplit {
 			continue
@@ -974,23 +1030,44 @@ func (b *Service) reminderPaid(ctx context.Context, r Reaction) bool {
 		}
 		found = true
 		if s := b.shareFor(o, r.From); s != nil && slices.Contains(s.Reminders, r.MsgID) {
-			b.setPaid(ctx, o, s, r.Added)
+			b.setPaid(ctx, o, s, r.Added, "reminder")
+			matched = true
 		}
+	}
+	if found && !matched {
+		b.log.Warn("thumbs-up matched no share", "from", r.From.ID,
+			"impact", "payment not recorded; the person may need to say \"I'm <name>\"")
 	}
 	return found
 }
 
 // setPaid marks a share paid or unpaid and updates the split message. The
 // initiator's share stays paid: they paid the restaurant.
-func (b *Service) setPaid(ctx context.Context, o *Order, s *Share, paid bool) {
+// via says which message the 👍 was on, for the log.
+func (b *Service) setPaid(ctx context.Context, o *Order, s *Share, paid bool, via string) {
 	if s.Paid == paid || s.AccountID == o.InitiatorID {
 		return
 	}
 	s.Paid = paid
 	b.save(o)
-	if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
-		b.log.Error("edit split", "err", err)
+	event := "marked paid"
+	if !paid {
+		event = "marked unpaid"
 	}
+	b.log.Info(event, "order", o.ref(), "share", s.Key, "via", via, "unpaid", unpaid(o))
+	if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
+		b.log.Error("edit split failed", "order", o.ref(), "impact", "split message shows old payments", "err", err)
+	}
+}
+
+func unpaid(o *Order) int {
+	n := 0
+	for _, s := range o.Shares {
+		if !s.Paid {
+			n++
+		}
+	}
+	return n
 }
 
 // --- helpers ---
@@ -1134,12 +1211,12 @@ func nameMatches(n string, m Member) bool {
 func (b *Service) save(o *Order) {
 	data, err := json.Marshal(o)
 	if err != nil {
-		b.log.Error("marshal order", "err", err)
+		b.log.Error("marshal order failed", "order", o.ref(), "impact", "change not saved", "err", err)
 		return
 	}
 	id, err := b.st.SaveOrder(o.ID, o.ChatID, o.CreatedAt, data)
 	if err != nil {
-		b.log.Error("save order", "err", err)
+		b.log.Error("store: save order failed", "order", o.ref(), "impact", "change lost on restart", "err", err)
 		return
 	}
 	o.ID = id
@@ -1152,12 +1229,13 @@ func (b *Service) typing(ctx context.Context, chatID string) (stop func()) {
 		return func() {}
 	}
 	done := make(chan struct{})
+	log := b.log // b.log changes when the next event starts
 	go func() {
 		tick := time.NewTicker(4 * time.Second)
 		defer tick.Stop()
 		for {
 			if err := t.Typing(ctx, chatID); err != nil {
-				b.log.Warn("typing", "err", err)
+				log.Debug("typing indicator failed", "err", err)
 			}
 			select {
 			case <-done:
@@ -1173,13 +1251,13 @@ func (b *Service) typing(ctx context.Context, chatID string) (stop func()) {
 
 func (b *Service) react(ctx context.Context, chatID, msgID, emoji string) {
 	if err := b.msg.React(ctx, chatID, msgID, emoji); err != nil {
-		b.log.Error("react", "err", err)
+		b.log.Error("react failed", "chat", chatID, "msg", msgID, "emoji", emoji, "impact", "sender got no feedback", "err", err)
 	}
 }
 
 func (b *Service) send(ctx context.Context, chatID, text string) {
 	if _, err := b.msg.SendText(ctx, chatID, text); err != nil {
-		b.log.Error("send", "err", err)
+		b.log.Error("send failed", "chat", chatID, "impact", "reply not delivered", "err", err)
 	}
 }
 
@@ -1198,9 +1276,21 @@ func (b *Service) failLoud(ctx context.Context, m Message, why string) {
 }
 
 func (b *Service) fail(ctx context.Context, m Message, why string) {
+	b.log.Warn("not applied", "why", why)
 	b.reason(m, why)
 	b.react(ctx, m.ChatID, m.MsgID, ReactHuh)
 }
+
+// closesLog is when o closes, for the log.
+func closesLog(o *Order, def time.Duration) any {
+	if o.ClosesAt.IsZero() {
+		return "default (" + def.String() + " after opening)"
+	}
+	return o.ClosesAt
+}
+
+// ref names an order in logs: its restaurant and stored id, e.g. "Costa#3".
+func (o *Order) ref() string { return fmt.Sprintf("%s#%d", o.Restaurant, o.ID) }
 
 func joinInts(ns []int) string {
 	s := make([]string, len(ns))
@@ -1208,4 +1298,18 @@ func joinInts(ns []int) string {
 		s[i] = fmt.Sprint(n)
 	}
 	return strings.Join(s, ", ")
+}
+
+// scope makes b.log carry attrs (and the event kind) until the returned func
+// runs, so every line logged while handling one event can be grouped. It also
+// turns a panic into an ERROR line with the stack, so one bad message doesn't
+// stop the bot. Call it with the mutex held: defer b.scope(...)().
+func (b *Service) scope(event string, attrs ...any) func() {
+	b.log = b.base.With(append([]any{"event", event}, attrs...)...)
+	return func() {
+		if p := recover(); p != nil {
+			b.log.Error("panic", "panic", fmt.Sprint(p), "impact", "event dropped", "stack", string(debug.Stack()))
+		}
+		b.log = b.base
+	}
 }

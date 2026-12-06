@@ -61,8 +61,10 @@ ordered what.
   photos. Google's API terms govern what Google keeps.
 - **WhatsApp login.** The WhatsApp session is kept in `WHATSAPP_DB`
   (`/data/whatsapp.db`) until you unlink the device.
-- **Logs** record chat and message IDs, the intent the bot recognized, and errors. They
-  contain no message text or amounts, and are kept for as long as Docker keeps them.
+- **Logs** record chat, message and account IDs, restaurant names, what the bot did
+  (intents, counts of lines and shares), errors, and why it didn't apply a message (its own
+  🤔 explanation, which can name an item or a person). They contain no message text or
+  amounts, and are kept for as long as Docker keeps them. See [logging.md](logging.md).
 
 ## Where this is in the code
 

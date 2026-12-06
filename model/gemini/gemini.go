@@ -233,7 +233,7 @@ func (g *Gemini) generate(ctx context.Context, thinking, system string, parts []
 			wait = g.Backoff[min(attempt, len(g.Backoff)-1)]
 		}
 		if g.Log != nil {
-			g.Log.Warn("gemini unavailable, retrying", "attempt", attempt+1, "of", g.Retries, "in", wait, "err", r.error)
+			g.Log.Warn("gemini busy, retrying", "attempt", fmt.Sprintf("%d/%d", attempt+2, g.Retries+1), "wait", wait, "err", r.error)
 		}
 		select {
 		case <-ctx.Done():

@@ -64,6 +64,7 @@ func (b *Service) handleInstapay(ctx context.Context, m Message) bool {
 	r.NextAt = b.requestTime(r.CreatedAt.Add(requestEvery))
 	b.requests = append(b.requests, r)
 	b.saveRequest(r)
+	b.log.Info("instapay request opened", "request", r.ID, "payee_mentioned", mentioned, "has_amount", r.Amount > 0, "next_at", r.NextAt)
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 	return true
 }
@@ -146,11 +147,12 @@ func (b *Service) sendRequestReminder(ctx context.Context, r *Request) {
 		id, err = b.msg.SendText(ctx, r.ChatID, requestText(r, payeeText(r)))
 	}
 	if err != nil {
-		b.log.Error("send request reminder", "err", err)
+		b.log.Error("send instapay reminder failed", "request", r.ID, "chat", r.ChatID, "impact", "reminder skipped until next_at", "next_at", r.NextAt, "err", err)
 		return
 	}
 	r.Reminders = append(r.Reminders, id)
 	b.saveRequest(r)
+	b.log.Info("instapay reminder sent", "request", r.ID, "chat", r.ChatID, "reminder_msg", id, "count", len(r.Reminders), "next_at", r.NextAt)
 }
 
 // closeRequest closes the request a 👍 is on, if the reaction is from its
@@ -164,13 +166,15 @@ func (b *Service) closeRequest(r Reaction) bool {
 			continue
 		}
 		if r.From.ID != q.SenderID && !q.isPayee(r.From) {
+			b.log.Debug("thumbs-up on request from someone else, ignored", "request", q.ID, "from", r.From.ID)
 			return true
 		}
 		if err := b.st.DeleteRequest(q.ID); err != nil {
-			b.log.Error("delete request", "err", err)
+			b.log.Error("store: delete request failed", "request", q.ID, "impact", "request stays open, reminders continue", "err", err)
 			return true
 		}
 		b.requests = append(b.requests[:i], b.requests[i+1:]...)
+		b.log.Info("instapay request closed", "request", q.ID, "reminders_sent", len(q.Reminders))
 		return true
 	}
 	return false
@@ -184,12 +188,12 @@ func (q *Request) isPayee(m Member) bool {
 func (b *Service) saveRequest(r *Request) {
 	data, err := json.Marshal(r)
 	if err != nil {
-		b.log.Error("marshal request", "err", err)
+		b.log.Error("marshal request failed", "request", r.ID, "impact", "change not saved", "err", err)
 		return
 	}
 	id, err := b.st.SaveRequest(r.ID, r.ChatID, data)
 	if err != nil {
-		b.log.Error("save request", "err", err)
+		b.log.Error("store: save request failed", "request", r.ID, "impact", "change lost on restart", "err", err)
 		return
 	}
 	r.ID = id
@@ -203,7 +207,7 @@ func (b *Service) loadRequests() error {
 	for id, data := range stored {
 		r := &Request{}
 		if err := json.Unmarshal(data, r); err != nil {
-			b.log.Error("skip unreadable request", "id", id, "err", err)
+			b.log.Error("stored request unreadable, skipped", "request", id, "err", err)
 			continue
 		}
 		r.ID = id

@@ -20,10 +20,13 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	if o == nil {
 		if len(candidates) > 1 {
 			b.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "photo", orders: candidates})
+		} else {
+			b.log.Debug("photo ignored: sender is in no active order")
 		}
 		return // otherwise not a receipt for any order we know: ignore the photo
 	}
 	if len(o.Lines) == 0 {
+		b.log.Debug("photo ignored: order is empty", "order", o.ref())
 		return
 	}
 	fetch, ok := b.msg.(ImageFetcher)
@@ -32,7 +35,7 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	}
 	img, mime, err := fetch.FetchImage(ctx, m.ImageID)
 	if err != nil {
-		b.log.Error("fetch image", "err", err)
+		b.log.Error("fetch photo failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
 		b.fail(ctx, m, "I couldn't download that photo.")
 		return
 	}
@@ -48,11 +51,11 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	r, err := b.llm.ReadReceipt(ctx, rc, img, mime)
 	stopTyping()
 	if err != nil {
-		b.log.Error("read receipt", "err", err)
+		b.log.Error("llm: read receipt failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
 		b.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
 		return
 	}
-	b.log.Info("receipt", "chat", m.ChatID, "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
+	b.log.Info("receipt read", "order", o.ref(), "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
 	if !r.IsReceipt {
 		return
 	}
@@ -61,6 +64,7 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	if err != nil {
 		// Said out loud, not only as 🤔: the photo may be far up the chat, and
 		// people need to know the receipt wasn't used.
+		b.log.Warn("receipt doesn't match order", "order", o.ref(), "order_lines", len(lines), "receipt_items", len(r.Items), "err", err)
 		b.failLoud(ctx, m, fmt.Sprintf("That receipt doesn't match the %s order (%s): %s. Nothing was priced. %s can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").",
 			o.Restaurant, o.InitiatorName, err.Error(), o.InitiatorName))
 		return
@@ -83,6 +87,7 @@ func (b *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		return
 	}
 	b.learnFromReceipt(o, lines, aliases)
+	b.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "aliases_learned", len(aliases))
 	b.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
@@ -327,6 +332,6 @@ func (b *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[
 		return
 	}
 	if err := b.st.Learn(o.Restaurant, items, learned); err != nil {
-		b.log.Error("learn from receipt", "err", err)
+		b.log.Error("store: learn from receipt failed", "order", o.ref(), "impact", "official names not remembered", "err", err)
 	}
 }

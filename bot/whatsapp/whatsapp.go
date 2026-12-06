@@ -60,7 +60,7 @@ func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 		dbPath = "/data/whatsapp.db"
 	}
 	container, err := sqlstore.New(context.Background(), "sqlite",
-		"file:"+dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", waLog.Stdout("whatsapp-db", "WARN", false))
+		"file:"+dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", waLogger{log, "whatsapp-db"})
 	if err != nil {
 		return nil, fmt.Errorf("whatsapp session store: %w", err)
 	}
@@ -69,7 +69,7 @@ func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{
-		cli:      whatsmeow.NewClient(device, waLog.Stdout("whatsapp", "WARN", false)),
+		cli:      whatsmeow.NewClient(device, waLogger{log, "whatsapp"}),
 		phone:    strings.TrimPrefix(strings.TrimSpace(phone), "+"),
 		log:      log,
 		events:   make(chan any, 256),
@@ -80,8 +80,19 @@ func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 		reaction: map[string]string{},
 	}
 	c.cli.AddEventHandler(func(evt any) {
-		if m, ok := evt.(*events.Message); ok {
-			c.events <- m // handled one at a time by Run, off whatsmeow's event loop
+		switch e := evt.(type) {
+		case *events.Message:
+			c.events <- e // handled one at a time by Run, off whatsmeow's event loop
+		case *events.Connected:
+			c.log.Info("whatsapp connected")
+		case *events.Disconnected:
+			c.log.Warn("whatsapp disconnected", "note", "reconnecting")
+		case *events.KeepAliveRestored:
+			c.log.Info("whatsapp keepalive ok")
+		case *events.LoggedOut:
+			c.log.Error("whatsapp logged out", "reason", e.Reason.String(), "fix", "delete WHATSAPP_DB and link again")
+		case *events.StreamReplaced:
+			c.log.Error("whatsapp session replaced", "note", "the same session connected from somewhere else")
 		}
 	})
 	return c, nil
@@ -271,7 +282,7 @@ func (c *Client) SendMentions(ctx context.Context, chatID, text string, ids []st
 	if all && jid.Server == types.GroupServer {
 		info, err := c.cli.GetGroupInfo(ctx, jid)
 		if err != nil {
-			c.log.Error("group members for @all", "err", err) // still send, mentioning ids only
+			c.log.Error("couldn't list group members for @all", "chat", chatID, "err", err) // still send, mentioning ids only
 		} else {
 			for _, p := range info.Participants {
 				ids = append(ids, p.JID.ToNonAD().String())
@@ -362,7 +373,7 @@ func (c *Client) stopTyping(chatID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.cli.SendChatPresence(ctx, jid, types.ChatPresencePaused, types.ChatPresenceMediaText); err != nil {
-		c.log.Warn("stop typing", "err", err)
+		c.log.Warn("couldn't stop typing", "chat", chatID, "err", err)
 	}
 }
 
@@ -379,3 +390,16 @@ func (c *Client) FetchImage(ctx context.Context, imageID string) ([]byte, string
 	data, err := c.cli.Download(ctx, img)
 	return data, img.GetMimetype(), err
 }
+
+// waLogger sends whatsmeow's own logs to slog, so every line has one format.
+// Its info logs are debug here, and its debug logs (every frame) are dropped.
+type waLogger struct {
+	log    *slog.Logger
+	module string
+}
+
+func (l waLogger) Errorf(f string, a ...any) { l.log.Error(fmt.Sprintf(f, a...), "src", l.module) }
+func (l waLogger) Warnf(f string, a ...any)  { l.log.Warn(fmt.Sprintf(f, a...), "src", l.module) }
+func (l waLogger) Infof(f string, a ...any)  { l.log.Debug(fmt.Sprintf(f, a...), "src", l.module) }
+func (l waLogger) Debugf(string, ...any)     {}
+func (l waLogger) Sub(m string) waLog.Logger { return waLogger{l.log, l.module + "/" + m} }
