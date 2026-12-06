@@ -3,35 +3,25 @@
 ## The 3 rules
 
 1. Start: `Order baraka cutoff 2pm`
-2. One item per line, quantity first: `2x 3 strips spicy (hakam, david)`
-3. Different options, different lines: `1x 5 strips (hossam)` and `1x 5 strips spicy (hussein)`
+2. Reply to the order (its first message or anyone's items) with yours, quantity first:
+   `2x 3 strips spicy`. For someone else: `1x ranch sauce (hussein)`
+3. Different options, different lines: `1x 5 strips` and `1x 5 strips spicy`
 
-Repost the list as usual, or just send your own items. 🔒 closes it, 👍 on the split means
-paid. That's all anyone needs; a private message to the bot gets the same.
-
-## How the group gets there without reading this
-
-- **Nothing is refused for its format.** Lists written the old way still work.
-- **The bot's list is the one to copy.** After each change it posts (or updates) the list,
-  written by the rules above. Whoever copies it to add their line copies the rules too.
-  WhatsApp only allows edits for 15 minutes, so after that the next change posts a fresh
-  list; `list` shows it again any time.
-- **One private tip, once.** When someone's list made the bot guess (an option inside the
-  names, `hussein(spicy)`; a quantity without `x`, `5 strips`; a list reposted without its
-  first line), the bot tells that person privately how to write it next time, once per kind
-  of tip. The group sees nothing.
-- **Later**, once people are used to it, the second rule can become "send just your own
-  items" (`2x 3 strips spicy`), and nobody reposts lists at all. The bot already handles
-  both.
-
-The rest is reference, for whoever runs an order.
+🔒 closes it, 👍 on the split means paid. That's all you need; a private message to the
+bot gets the same. The rest is for whoever runs an order.
 
 ## Starting and adding
 
 `@OrderQ order from baraka, close in 30 min` also starts an order. Times can be `2pm`,
-`2:30`, `14:30` or `in 20 mins`. Items for someone else: `1x ranch sauce for hussein`, or
-`1x ranch sauce (hussein)`. When reposting, keep everyone else's lines as they are: a line
-you remove that isn't yours is kept, and the bot reacts 👀.
+`2:30`, `14:30` or `in 20 mins`.
+
+Replying keeps every item with its order, even when two orders are open at once. After
+each change OrderQ shows the list; reply to it with your items too. WhatsApp only allows
+edits for 15 minutes, so after that the next change posts a fresh list. `list` shows it
+again any time.
+
+If OrderQ had to guess about something you wrote, it tells you privately, once, how to
+write it next time. The group sees nothing.
 
 ## Changing yours
 

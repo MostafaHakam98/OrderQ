@@ -67,8 +67,11 @@ type Order struct {
 	SummaryMsgID  string    `json:"summary_msg_id,omitempty"`
 	ListMsgID     string    `json:"list_msg_id,omitempty"` // the running list while open
 	ListAt        time.Time `json:"list_at,omitzero"`      // when it was posted
-	SplitMsgID    string    `json:"split_msg_id,omitempty"`
-	Shares        []*Share  `json:"shares,omitempty"`
+	// MsgIDs are the other messages a reply can point at to mean this order:
+	// people's items and changes, and the bot's earlier lists.
+	MsgIDs     []string `json:"msg_ids,omitempty"`
+	SplitMsgID string   `json:"split_msg_id,omitempty"`
+	Shares     []*Share `json:"shares,omitempty"`
 	// Phrases maps phraseKey(item phrase as written) -> item, for this order,
 	// so reposted lines are read without the LLM.
 	Phrases map[string]string `json:"phrases,omitempty"`

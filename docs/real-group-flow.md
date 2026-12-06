@@ -45,7 +45,7 @@ Expect: 👍, and the running list:
 Order Costa cutoff …
 - 1x latte medium full cream milk (aisha)
 
-Copy this, add yourself and post it, or just send your own items.
+Reply to this with your items: "2x 3 strips spicy".
 ```
 
 ```
@@ -225,7 +225,8 @@ as hakam: Order baraka cutoff 2pm
 as yasser: 1x wagbet baraka white meat
 ```
 
-Expect: 👍 each, one list. Yasser sent just his own item.
+Send that one **as a reply to Hakam's message**. Expect: 👍 each, one list. Yasser sent just
+his own item, and the reply ties it to the Baraka order.
 
 **As yourself** (the tip goes to a real account, not to someone you play):
 
@@ -277,7 +278,8 @@ open; that's expected here.
 
 Message the bot privately, anything.
 
-Expect: `OrderQ in 3 lines:` with the three rules.
+Expect: `OrderQ in 3 lines:` with the three rules (start, reply with your items, options as
+their own lines). Nothing about reposting lists.
 
 ## Done
 

@@ -27,12 +27,12 @@ func writeLines(sb *strings.Builder, o *Order) {
 }
 
 // listFooter ends the running list. parseList drops it when someone copies
-// the list to repost it.
-const listFooter = "Copy this, add yourself and post it, or just send your own items."
+// the list to repost it anyway.
+const listFooter = `Reply to this with your items: "2x 3 strips spicy".`
 
-// listText is the running list of an open order, written the way people
-// should write lists, so whoever copies it to add themselves copies that:
-// a header, one item per line, quantity first, options in the item.
+// listText is the running list of an open order, written the way items
+// should be written (quantity first, options in the item), so people see the
+// format. Reposting a copy of it still works, but isn't what it asks for.
 func listText(o *Order, loc *time.Location) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Order %s cutoff %s\n", o.Restaurant, o.ClosesAt.In(loc).Format("15:04"))

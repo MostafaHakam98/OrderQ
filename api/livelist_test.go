@@ -61,3 +61,31 @@ func TestEachSendsTheirOwnItems(t *testing.T) {
 		t.Fatalf("close: %q", h.lastSent().text)
 	}
 }
+
+// With two orders open, a reply to anyone's items, or to the bot's list (an
+// older one too), goes to that order.
+func TestReplyToAnyMessageOfTheOrder(t *testing.T) {
+	h := newHarness(t)
+	h.sayAs("as hakam: Order baraka cutoff 2pm", nil)
+	h.sayAs("as amged: Order lamada cutoff 2pm", nil)
+	baraka, lamada := h.b.orders[0], h.b.orders[1]
+	add := func(who, item string, opts ...func(*Message)) string {
+		return h.sayAs("as "+who+": 1x "+item, &Interpretation{Intent: IntentOrderChanges, Confident: true,
+			Ops: []Op{{Op: OpAdd, Item: item, Qty: 1}}}, opts...)
+	}
+
+	hakams := add("hakam", "3 strips spicy", replyTo(baraka.StartMsgID))
+	add("hussein", "ranch sauce", replyTo(hakams)) // a reply to Hakam's items
+	add("amged", "zinger tortella", replyTo(lamada.StartMsgID))
+	firstList := baraka.ListMsgID
+	h.now = h.now.Add(listEditable)
+	add("peter", "sweet chili", replyTo(firstList)) // posts a fresh list
+	add("omar", "3eish", replyTo(firstList))        // the older list still counts
+
+	if len(baraka.Lines) != 4 || len(lamada.Lines) != 1 || baraka.ListMsgID == firstList {
+		t.Fatalf("baraka %d lines, lamada %d", len(baraka.Lines), len(lamada.Lines))
+	}
+	if q := h.msg.sent; strings.Contains(q[len(q)-1].text, "which order") {
+		t.Fatal("asked which order")
+	}
+}

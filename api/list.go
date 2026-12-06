@@ -172,6 +172,7 @@ func (svc *Service) setListCutoff(m Message, o *Order, rl rawList, opened bool) 
 func (svc *Service) mergeLines(ctx context.Context, m Message, o *Order, lines []ItemLine, readByLLM int, full bool) {
 	svc.learnOwnNames(m, listNames(lines))
 	reaction := ReactOK
+	o.MsgIDs = append(o.MsgIDs, m.MsgID)
 	if o.mergeList(lines, m.From, svc.resolver(o.ChatID), full) {
 		reaction = ReactLook
 		svc.reason(m, "I kept lines from other people that your list left out. They can remove their own lines.")

@@ -85,11 +85,15 @@ The first time OrderQ sees a message in a group, it introduces itself once:
 > I'll combine everyone's items, split the receipt, and remind whoever still owes. Message
 > me privately for help.
 
-Any private message gets the 3 rules of ordering; [docs/how-to-order.md](docs/how-to-order.md)
-has them and how the bot moves the group towards them without anyone reading a guide: lists
-written the old way still work, the bot's own running list is written by the rules (so
-whoever copies it copies them), and when someone's list made the bot guess, it sends them
-one private tip, once per kind.
+Any private message gets the 3 rules of ordering; [docs/how-to-order.md](docs/how-to-order.md),
+to share with the group, has them with a reference for whoever runs an order. They ask
+people to reply to the order with just their items, which keeps every item with its order.
+
+The bot moves the group towards that without anyone reading a guide. Lists written the old
+way (the whole list copied and reposted, `hussein(spicy)`, `5 strips` without an `x`) still
+work, so nobody's order is lost, but nothing advertises them. The bot's running list shows
+items written by the rules. When someone's list made the bot guess, it sends them one
+private tip, once per kind.
 
 | You say | Bot |
 |---|---|

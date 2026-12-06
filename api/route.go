@@ -1,5 +1,7 @@
 package api
 
+import "slices"
+
 // ordersIn is chatID's orders that keep accepts, oldest first.
 func (svc *Service) ordersIn(chatID string, keep func(*Order) bool) []*Order {
 	return filter(svc.orders, func(o *Order) bool { return o.ChatID == chatID && keep(o) })
@@ -22,13 +24,15 @@ func isActive(o *Order) bool { return o.Status == StatusOpen || o.Status == Stat
 
 func isSplit(o *Order) bool { return o.Status == StatusSplit }
 
-// byReply is the order m replies to (its first message or its summary), or nil.
+// byReply is the order m replies to, or nil: a reply to its first message,
+// to anyone's items or changes, or to the bot's list or summary.
 func byReply(m Message, orders []*Order) *Order {
-	if m.ReplyToMsgID == "" {
+	id := m.ReplyToMsgID
+	if id == "" {
 		return nil
 	}
 	for _, o := range orders {
-		if o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID {
+		if o.StartMsgID == id || o.SummaryMsgID == id || o.ListMsgID == id || slices.Contains(o.MsgIDs, id) {
 			return o
 		}
 	}

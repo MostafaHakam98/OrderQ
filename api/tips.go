@@ -18,7 +18,7 @@ import (
 const (
 	tipOptions  = "options"  // "(hussein(spicy))": an option inside the names
 	tipQuantity = "quantity" // "5 strips (hossam)": a number without an x
-	tipHeader   = "header"   // a whole list reposted without its first line
+	tipHeader   = "header"   // a whole list reposted without its first line or a reply
 )
 
 var bareQtyRe = regexp.MustCompile(`^\d{1,2}\s+\p{L}`)
@@ -56,7 +56,7 @@ func tipText(kind, restaurant string) string {
 	case tipQuantity:
 		return fmt.Sprintf(`💡 %s tip for next time: put the quantity first, with an x: "2x ranch sauce (hussein, amged)". Without the x, a number that is part of a name ("3 strips") can be read as a quantity. Your %s order was still added.`, Name, restaurant)
 	case tipHeader:
-		return fmt.Sprintf(`💡 %s tip for next time: keep the list's first line, "Order %s", so it's clear which order it's for. Your list was still added.`, Name, restaurant)
+		return fmt.Sprintf(`💡 %s tip for next time: reply to the %s order with just your items ("2x 3 strips spicy"), so it's clear which order they're for. Your list was still added.`, Name, restaurant)
 	}
 	return ""
 }

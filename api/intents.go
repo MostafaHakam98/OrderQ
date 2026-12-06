@@ -166,7 +166,7 @@ func (svc *Service) mergeOrderList(ctx context.Context, m Message, in Interpreta
 	repost := isRepost(o, in.Lines)
 	svc.mergeLines(ctx, m, o, in.Lines, len(in.Lines), repost)
 	kind := listTip(strings.Split(m.Text, "\n"))
-	if kind == "" && repost {
+	if kind == "" && repost && byReply(m, []*Order{o}) == nil {
 		kind = tipHeader
 	}
 	svc.tip(ctx, m, kind, o.Restaurant)
@@ -205,6 +205,7 @@ func (svc *Service) changeOrder(ctx context.Context, m Message, in Interpretatio
 		}
 	}
 	svc.learnOwnNames(m, written)
+	o.MsgIDs = append(o.MsgIDs, m.MsgID)
 	svc.showOrder(ctx, o)
 	svc.save(o)
 	svc.log.Info("order changed", "order", o.ref(), "ops", len(in.Ops), "lines", len(o.Lines))
@@ -386,6 +387,9 @@ func (svc *Service) showList(ctx context.Context, o *Order, fresh bool) {
 	if err != nil {
 		svc.log.Error("send list failed", "order", o.ref(), "impact", "people don't see the latest list", "err", err)
 		return
+	}
+	if o.ListMsgID != "" {
+		o.MsgIDs = append(o.MsgIDs, o.ListMsgID) // replies to an older list still count
 	}
 	o.ListMsgID, o.ListAt = id, svc.now()
 }

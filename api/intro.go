@@ -21,10 +21,10 @@ func (svc *Service) introText() string {
 func (svc *Service) helpText() string {
 	return fmt.Sprintf(`%s in 3 lines:
 1. Start: "Order baraka cutoff 2pm"
-2. One item per line, quantity first: "2x 3 strips spicy (hakam, david)"
-3. Different options, different lines: "1x 5 strips (hossam)" and "1x 5 strips spicy (hussein)"
+2. Reply to the order (its first message or anyone's items) with yours, quantity first: "2x 3 strips spicy". For someone else: "1x ranch sauce (hussein)"
+3. Different options, different lines: "1x 5 strips" and "1x 5 strips spicy"
 
-Repost the list as usual, or just send your own items. 🔒 closes it, 👍 on the split means paid.`, Name)
+🔒 closes it, 👍 on the split means paid.`, Name)
 }
 
 // introduce posts the intro in a group the bot hasn't introduced itself in.
