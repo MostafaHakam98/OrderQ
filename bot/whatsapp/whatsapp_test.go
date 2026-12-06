@@ -145,10 +145,17 @@ func TestMentions(t *testing.T) {
 	m := mentionMessage("@all Instapay reminder: to @201222222222.", []string{
 		"201222222222@s.whatsapp.net", "201111111111@s.whatsapp.net", "201222222222@s.whatsapp.net",
 		"201000000000@s.whatsapp.net", "99999@lid", "55555@lid",
-	}, c.self())
+	}, c.self(), true)
 	got := m.GetExtendedTextMessage().GetContextInfo().GetMentionedJID()
 	want := []string{"201222222222@s.whatsapp.net", "201111111111@s.whatsapp.net", "55555@lid"}
 	if m.GetExtendedTextMessage().GetText() != "@all Instapay reminder: to @201222222222." || !slices.Equal(got, want) {
 		t.Fatalf("mentions %v, want %v", got, want)
+	}
+	if m.GetExtendedTextMessage().GetContextInfo().GetNonJIDMentions() != 1 {
+		t.Fatal("@all not marked as a mention of everyone")
+	}
+	if mentionMessage("hi @201222222222", []string{"201222222222@s.whatsapp.net"}, c.self(), false).
+		GetExtendedTextMessage().GetContextInfo().NonJIDMentions != nil {
+		t.Fatal("marked @all without all")
 	}
 }

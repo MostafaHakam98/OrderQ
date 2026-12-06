@@ -272,8 +272,9 @@ func (c *Client) MentionText(m api.Member) string {
 }
 
 // SendMentions sends text that mentions ids and, if all is set, every group
-// member: they are all in the message's mention list, so they get notified
-// even though the text only shows "@all".
+// member: "@all" in the text is marked as WhatsApp's mention of everyone (so
+// the app highlights it), and the members are in the mention list too, so
+// apps without that feature still notify them.
 func (c *Client) SendMentions(ctx context.Context, chatID, text string, ids []string, all bool) (string, error) {
 	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)
@@ -290,7 +291,7 @@ func (c *Client) SendMentions(ctx context.Context, chatID, text string, ids []st
 			}
 		}
 	}
-	resp, err := c.cli.SendMessage(ctx, jid, mentionMessage(text, ids, c.self()))
+	resp, err := c.cli.SendMessage(ctx, jid, mentionMessage(text, ids, c.self(), all && jid.Server == types.GroupServer))
 	return resp.ID, err
 }
 
@@ -341,8 +342,9 @@ func (c *Client) contactName(ctx context.Context, p types.GroupParticipant) stri
 	return strings.TrimSpace(p.DisplayName)
 }
 
-// mentionMessage is a text message mentioning ids (once each, never the bot).
-func mentionMessage(text string, ids []string, self []string) *waE2E.Message {
+// mentionMessage is a text message mentioning ids (once each, never the bot)
+// and, if all is set, everyone ("@all").
+func mentionMessage(text string, ids []string, self []string, all bool) *waE2E.Message {
 	var mentioned []string
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -353,9 +355,13 @@ func mentionMessage(text string, ids []string, self []string) *waE2E.Message {
 		seen[id] = true
 		mentioned = append(mentioned, id)
 	}
+	ci := &waE2E.ContextInfo{MentionedJID: mentioned}
+	if all {
+		ci.NonJIDMentions = proto.Uint32(1)
+	}
 	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 		Text:        proto.String(text),
-		ContextInfo: &waE2E.ContextInfo{MentionedJID: mentioned},
+		ContextInfo: ci,
 	}}
 }
 
