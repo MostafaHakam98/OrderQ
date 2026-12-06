@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -178,8 +179,22 @@ func (o *Order) mergeList(lines []ItemLine, by Member, resolve resolver) (kept b
 	return kept
 }
 
-// applyOps applies free-text changes. It returns false if a change can't be applied.
+// applyOps applies free-text changes, all or none: it returns false, with o
+// unchanged, if one of them can't be applied.
 func (o *Order) applyOps(ops []Op, by Member, resolve resolver) bool {
+	trial := &Order{Lines: make([]*Line, len(o.Lines)), Edits: slices.Clip(o.Edits)}
+	for i, l := range o.Lines {
+		c := *l
+		trial.Lines[i] = &c
+	}
+	if !trial.tryOps(ops, by, resolve) {
+		return false
+	}
+	o.Lines, o.Edits = trial.Lines, trial.Edits
+	return true
+}
+
+func (o *Order) tryOps(ops []Op, by Member, resolve resolver) bool {
 	for _, op := range ops {
 		item := clean(op.Item)
 		if item == "" {
@@ -187,7 +202,7 @@ func (o *Order) applyOps(ops []Op, by Member, resolve resolver) bool {
 		}
 		names := cleanNames(op.Names)
 		switch op.Op {
-		case "add":
+		case OpAdd:
 			qty := max(op.Qty, 1)
 			l := o.ownLine(item, names, by.ID)
 			if l == nil {
@@ -197,14 +212,14 @@ func (o *Order) applyOps(ops []Op, by Member, resolve resolver) bool {
 			from := l.Qty
 			l.Qty += qty
 			o.noteEdit(l, from, l.Qty, by, resolve)
-		case "remove", "set_qty":
+		case OpRemove, OpSetQty:
 			l := o.findLine(item, names, by.ID)
 			if l == nil {
 				return false
 			}
 			from := l.Qty
 			switch {
-			case op.Op == "set_qty":
+			case op.Op == OpSetQty:
 				l.Qty = op.Qty
 			case op.Qty > 0 && op.Qty < l.Qty:
 				l.Qty -= op.Qty
@@ -305,6 +320,57 @@ func (o *Order) combined() []*combinedLine {
 		c.who = append(c.who, l.who())
 		for _, n := range l.Names {
 			c.Names = append(c.Names, n.Name)
+		}
+	}
+	return out
+}
+
+// line is combined line n (from 1), or nil.
+func (o *Order) line(n int) *combinedLine {
+	lines := o.combined()
+	if n < 1 || n > len(lines) {
+		return nil
+	}
+	return lines[n-1]
+}
+
+// rename renames combined line n, keeping its price. It returns false if
+// there is no line n or no new name.
+func (o *Order) rename(n int, to string) bool {
+	c, to := o.line(n), clean(to)
+	if c == nil || to == "" {
+		return false
+	}
+	for _, l := range c.lines {
+		l.Item = to
+	}
+	if p, ok := o.Prices[c.key]; ok {
+		delete(o.Prices, c.key)
+		o.Prices[norm(to)] = p
+	}
+	return true
+}
+
+// merge makes combined line fromN the same item as line intoN. It returns
+// false unless both lines exist and differ.
+func (o *Order) merge(fromN, intoN int) bool {
+	from, into := o.line(fromN), o.line(intoN)
+	if from == nil || into == nil || from == into {
+		return false
+	}
+	for _, l := range from.lines {
+		l.Item = into.Item
+	}
+	delete(o.Prices, from.key)
+	return true
+}
+
+// missingPrices are the numbers of the combined lines without a price.
+func (o *Order) missingPrices() []int {
+	var out []int
+	for _, c := range o.combined() {
+		if _, ok := o.Prices[c.key]; !ok {
+			out = append(out, c.N)
 		}
 	}
 	return out

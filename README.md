@@ -91,8 +91,9 @@ them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then
 without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
 never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
-19:00 (Cairo). It lists each person with everything they owe and to whom; a 👍 on it marks
-all of that person's listed shares paid. On WhatsApp the reminder mentions everyone it can
+19:00 (Cairo). Each order gets its own reminder message: who still owes on it and how much, then who to
+transfer the money to and their payment link if saved; a 👍 on it marks the reactor's
+shares of that order paid. On WhatsApp the reminder mentions everyone it can
 match to an account (others are listed by the name written in the order); on Telegram it
 uses @usernames. The bot loads a WhatsApp group's member list when it first works there
 (and hourly after), so written names match people who never spoke (by full name, first name
@@ -114,7 +115,8 @@ reminder. The sender can close it the same way.
 
 ## Check the LLM
 
-Runs the real Lamada lists and some free-text samples through Gemini:
+Runs the real Lamada lists and some free-text samples through the configured model (Gemini
+by default):
 
 ```sh
 docker compose run --rm --entrypoint /eval orderbot
@@ -129,7 +131,8 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test ./...
 ```
 
 Layout: `api/` order logic (lists, merging, receipts, split, payments, jobs) ·
-`bot/telegram`, `bot/whatsapp` chat platforms · `model/gemini`, `model/openai` the LLM · `store/` SQLite ·
+`bot/telegram`, `bot/whatsapp` chat platforms · `model/` the LLM (`llm/` prompts and schemas,
+`gemini/`, `openai/` adapters) · `store/` SQLite ·
 `logx/` log format · `cmd/eval` LLM check · `main.go` wiring.
 
 Logs: [docs/logging.md](docs/logging.md) explains the levels, how to follow one message or

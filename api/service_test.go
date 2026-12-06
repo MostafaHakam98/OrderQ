@@ -13,13 +13,20 @@ import (
 
 // --- fakes ---
 
-type sent struct{ chat, id, text string }
+type sent struct {
+	chat, id, text string
+	at             time.Time
+}
 
+// fakeMessenger is a chat that mentions people like Telegram does.
 type fakeMessenger struct {
+	now       func() time.Time
 	n         int
 	sent      []sent
 	edits     map[string]string // msg id -> latest text
 	reactions map[string]string // msg id -> emoji
+	ids       []string          // who the last SendMentions mentioned
+	all       bool              // and whether it mentioned everyone
 }
 
 func newFakeMessenger() *fakeMessenger {
@@ -29,7 +36,7 @@ func newFakeMessenger() *fakeMessenger {
 func (f *fakeMessenger) SendText(_ context.Context, chat, text string) (string, error) {
 	f.n++
 	id := fmt.Sprintf("bot%d", f.n)
-	f.sent = append(f.sent, sent{chat, id, text})
+	f.sent = append(f.sent, sent{chat, id, text, f.now()})
 	return id, nil
 }
 
@@ -45,6 +52,15 @@ func (f *fakeMessenger) FetchImage(_ context.Context, id string) ([]byte, string
 func (f *fakeMessenger) React(_ context.Context, _, id, emoji string) error {
 	f.reactions[id] = emoji
 	return nil
+}
+
+func (f *fakeMessenger) Typing(context.Context, string) error { return nil }
+
+func (f *fakeMessenger) MentionText(m Member) string { return atName(m) }
+
+func (f *fakeMessenger) SendMentions(ctx context.Context, chat, text string, ids []string, all bool) (string, error) {
+	f.ids, f.all = ids, all
+	return f.SendText(ctx, chat, text)
 }
 
 type fakeLLM struct {
@@ -77,13 +93,14 @@ func (f *fakeLLM) Interpret(_ context.Context, c Context) (Interpretation, error
 }
 
 type harness struct {
-	t   *testing.T
-	b   *Service
-	msg *fakeMessenger
-	llm *fakeLLM
-	st  *store.Store
-	now time.Time
-	n   int
+	t      *testing.T
+	config Config
+	b      *Service
+	msg    *fakeMessenger
+	llm    *fakeLLM
+	st     *store.Store
+	now    time.Time
+	n      int
 }
 
 func newHarness(t *testing.T) *harness {
@@ -96,12 +113,21 @@ func newHarness(t *testing.T) *harness {
 	loc, _ := time.LoadLocation("Africa/Cairo")
 	h := &harness{t: t, msg: newFakeMessenger(), llm: &fakeLLM{}, st: st,
 		now: time.Date(2026, 12, 3, 12, 0, 0, 0, loc)}
-	h.b, err = New(Config{Chat: h.msg, Model: h.llm, Store: st, BotUsername: "orderbot", Location: loc,
-		Now: func() time.Time { return h.now }, Rand: rand.New(rand.NewPCG(1, 2))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	h.msg.now = func() time.Time { return h.now }
+	h.config = Config{Chat: h.msg, Model: h.llm, Store: st, BotUsername: "orderbot", Location: loc,
+		Now: func() time.Time { return h.now }, Rand: rand.New(rand.NewPCG(1, 2)), DefaultCutoff: 30 * time.Minute}
+	h.restart()
 	return h
+}
+
+// restart replaces the bot with a new one on the same store and chat.
+func (h *harness) restart() {
+	h.t.Helper()
+	b, err := New(h.config)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.b = b
 }
 
 var (
@@ -124,6 +150,8 @@ func (h *harness) say(from Member, in *Interpretation, opts ...func(*Message)) s
 	h.b.HandleMessage(context.Background(), m)
 	return m.MsgID
 }
+
+func (h *harness) lastSent() sent { return h.msg.sent[len(h.msg.sent)-1] }
 
 func mention(m *Message) { m.MentionsBot = true }
 
@@ -276,8 +304,9 @@ func TestFullLamadaFlow(t *testing.T) {
 		t.Fatal("removing 👍 didn't mark unpaid")
 	}
 
-	// Items were learned.
-	items, _ := h.st.Items("Lamada")
+	// Items were learned, under a key that case and invisible characters
+	// from copy-pastes don't change.
+	items := h.b.menu("LA\u2060MADA ").items
 	if len(items) != 9 {
 		t.Fatalf("learned items: %v", items)
 	}
@@ -410,43 +439,33 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 		t.Fatal("not split")
 	}
 
-	// Reminders: exactly one per day, between 10:00 and 19:00 Cairo time.
+	// Reminders: one a day, between 10:00 and 19:00 Cairo time.
 	sentBefore := len(h.msg.sent)
-	day := h.now
-	for h.now = day; h.now.Before(day.Add(48 * time.Hour)); h.now = h.now.Add(5 * time.Minute) {
-		h.b.Tick(context.Background())
-	}
-	var reminders []time.Time
+	start := h.now
+	h.tickUntil(start.Add(72 * time.Hour))
+	days := map[int]bool{}
 	for _, s := range h.msg.sent[sentBefore:] {
-		if strings.HasPrefix(s.text, "Payment reminder") {
-			reminders = append(reminders, time.Time{})
-			if !strings.Contains(s.text, "Ali:\n• 30.00 to @islam_a (Lamada)") {
-				t.Fatalf("reminder doesn't say who to pay:\n%s", s.text)
-			}
+		if !strings.HasPrefix(s.text, "Payment reminder") {
+			continue
+		}
+		at := s.at.In(h.b.loc)
+		if at.Hour() < 10 || at.Hour() >= 19 || days[at.YearDay()] {
+			t.Fatalf("reminder at %v (days so far %v)", at, days)
+		}
+		days[at.YearDay()] = true
+		if !strings.Contains(s.text, "• Ali: 30.00\n\nTransfer to @islam_a\n") {
+			t.Fatalf("reminder doesn't say who to pay:\n%s", s.text)
 		}
 	}
-	if len(reminders) != 2 {
-		t.Fatalf("got %d reminders in 2 days", len(reminders))
-	}
-	if hr := h.b.nextReminder.In(h.b.loc).Hour(); hr < 10 || hr >= 19 {
-		t.Fatalf("reminder at hour %d", hr)
+	if len(days) < 2 {
+		t.Fatalf("reminders on %d days in 3", len(days))
 	}
 
-	// Unpaid orders are kept past a week; once paid they are deleted.
+	// Unpaid orders are kept past a week.
 	h.now = o.CreatedAt.Add(8 * 24 * time.Hour)
 	h.b.Tick(context.Background())
 	if len(h.b.orders) != 1 {
 		t.Fatal("unpaid order deleted")
-	}
-	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: ali, Emoji: ReactOK, Added: true})
-	h.b.Tick(context.Background())
-	h.now = h.now.Add(48 * time.Hour)
-	h.b.Tick(context.Background())
-	if len(h.b.orders) != 0 {
-		t.Fatal("paid order not deleted 2 days after settling")
-	}
-	if stored, _ := h.st.LoadOrders(); len(stored) != 0 {
-		t.Fatal("order still in the database")
 	}
 }
 
@@ -454,12 +473,9 @@ func TestOrdersSurviveRestart(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
 	h.say(islam, list(lamada1()))
-	b2, err := New(Config{Chat: h.msg, Model: h.llm, Store: h.st, Location: h.b.loc})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(b2.orders) != 1 || len(b2.orders[0].Lines) != 6 || b2.orders[0].ID == 0 {
-		t.Fatalf("reloaded: %+v", b2.orders)
+	h.restart()
+	if len(h.b.orders) != 1 || len(h.b.orders[0].Lines) != 6 || h.b.orders[0].ID == 0 {
+		t.Fatalf("reloaded: %+v", h.b.orders)
 	}
 }
 

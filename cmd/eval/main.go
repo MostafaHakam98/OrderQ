@@ -1,6 +1,7 @@
-// Command eval runs real Gemini on sample messages (including the real Lamada
-// lists) and checks the intent and a few key values. Run it after changing the
-// prompt or the model:
+// Command eval runs the configured model (see package model; Gemini by
+// default) on sample messages, including the real Lamada lists, and checks
+// the intent and a few key values. Run it after changing the prompt or the
+// model:
 //
 //	GEMINI_API_KEY=... eval
 package main
@@ -9,11 +10,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 
 	"orderbot/api"
-	"orderbot/model/gemini"
+	"orderbot/model"
 )
 
 const lamada1 = "Lamada order:\n- 4x crispy zinger tortella(amged, islam)\n- ⁠2x sauce gebna\n- ⁠1x crispy tortella not spicy (yasmina)\n- ⁠1x crispy zinger fino xl (marven)\n- ⁠1x paneh xl fini (marven)\n- ⁠double lambirger (david)"
@@ -36,12 +38,11 @@ func intent(want string) func(api.Interpretation) string {
 }
 
 func main() {
-	key := os.Getenv("GEMINI_API_KEY")
-	if key == "" {
-		fmt.Fprintln(os.Stderr, "GEMINI_API_KEY is not set")
+	m, err := model.FromEnv(slog.Default())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	g := gemini.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
 
 	samples := []sample{
 		{"@orderbot order from Lamada, close in 30 min", "", func(in api.Interpretation) string {
@@ -103,7 +104,7 @@ func main() {
 			c.Orders = []api.OrderContext{{Ref: "Lamada", Status: s.status, Lines: lines}}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		in, err := g.Interpret(ctx, c)
+		in, err := m.Interpret(ctx, c)
 		cancel()
 		out, _ := json.Marshal(in)
 		problem := ""
@@ -118,9 +119,9 @@ func main() {
 			failed++
 			fmt.Printf("FAIL  %q: %s\n      %s\n", firstLine(s.text), problem, out)
 		}
-		time.Sleep(2 * time.Second) // stay inside free-tier rate limits
+		time.Sleep(2 * time.Second) // stay inside Gemini's free-tier rate limits
 	}
-	fmt.Printf("\n%d/%d passed (model %s)\n", len(samples)-failed, len(samples), g.Model)
+	fmt.Printf("\n%d/%d passed (%s %s)\n", len(samples)-failed, len(samples), m.Provider, m.Name)
 	if failed > 0 {
 		os.Exit(1)
 	}

@@ -18,15 +18,13 @@ import (
 // reminders. The person who sent it can close it the same way.
 const (
 	requestEvery    = 3 * time.Hour
-	requestDayStart = 10 // reminders only between 10:00 and 22:00, Cairo time
+	requestDayStart = 10 // reminders only between 10:00 and 22:00 (bot location)
 	requestDayEnd   = 22
 )
 
 var (
 	instapayRe = regexp.MustCompile(`(?i)^\s*(?:insta\s*pay|انستا\s*باي)(?:$|[^\p{L}\p{N}])`)
-	// A mention, not the "@" inside an address like mennawaleedd@instapay.
-	atUsernameRe = regexp.MustCompile(`(?:^|[^\w.@])@([A-Za-z0-9_]{3,32})`)
-	addressRe    = regexp.MustCompile(`\S+@\S+`) // name@instapay, emails
+	addressRe  = regexp.MustCompile(`\S+@\S+`) // name@instapay, emails
 
 	amountRe     = regexp.MustCompile(`\d+(?:[.,]\d{1,2})?`)
 	arabicDigits = strings.NewReplacer("٠", "0", "١", "1", "٢", "2", "٣", "3", "٤", "4", "٥", "5", "٦", "6", "٧", "7", "٨", "8", "٩", "9")
@@ -75,32 +73,6 @@ func (svc *Service) handleInstapay(ctx context.Context, m Message) bool {
 	return true
 }
 
-// mentioned is the first person m mentions, other than the bot: one the
-// platform reported, else a Telegram-style @username, matched to a member the
-// bot has seen when it can.
-func (svc *Service) mentioned(m Message) (Member, bool) {
-	if len(m.Mentions) > 0 {
-		p := m.Mentions[0]
-		if seen, ok := svc.members[m.ChatID][p.ID]; ok && p.ID != "" {
-			return seen, true
-		}
-		return p, true
-	}
-	for _, s := range atUsernameRe.FindAllStringSubmatch(m.Text, -1) {
-		u := s[1]
-		if strings.EqualFold(u, svc.username) {
-			continue
-		}
-		for _, seen := range svc.members[m.ChatID] {
-			if strings.EqualFold(seen.Username, u) {
-				return seen, true
-			}
-		}
-		return Member{Username: u}, true
-	}
-	return Member{}, false
-}
-
 // requestTime moves t into reminder hours: a time at night becomes 10:00.
 func (svc *Service) requestTime(t time.Time) time.Time {
 	l := t.In(svc.loc)
@@ -141,18 +113,16 @@ func (svc *Service) remindRequestsNow(ctx context.Context, chatID string) bool {
 }
 
 // sendRequestReminder posts a reminder that mentions the payee and everyone
-// in the chat, where the platform can.
+// in the chat, as far as the platform can.
 func (svc *Service) sendRequestReminder(ctx context.Context, r *Request) {
-	var id string
-	var err error
-	link := svc.payLink(r.ChatID, r.Payee.ID)
-	if mn, ok := svc.msg.(Mentioner); ok && r.Payee.ID != "" {
-		id, err = mn.SendMentions(ctx, r.ChatID, requestText(r, mn.MentionText(r.Payee), link), []string{r.Payee.ID}, true)
-	} else if ok {
-		id, err = mn.SendMentions(ctx, r.ChatID, requestText(r, payeeText(r), link), nil, true)
-	} else {
-		id, err = svc.msg.SendText(ctx, r.ChatID, requestText(r, payeeText(r), link))
+	who, ids := atName(r.Payee), []string(nil)
+	if r.Payee.ID != "" {
+		who, ids = svc.msg.MentionText(r.Payee), []string{r.Payee.ID}
 	}
+	if who == "" { // a mention the bot couldn't read
+		who = "the person " + r.Sender + " mentioned"
+	}
+	id, err := svc.msg.SendMentions(ctx, r.ChatID, requestText(r, who, svc.payLinks(r.ChatID)[r.Payee.ID]), ids, true)
 	if err != nil {
 		svc.log.Error("send instapay reminder failed", "request", r.ID, "chat", r.ChatID, "impact", "reminder skipped until next_at", "next_at", r.NextAt, "err", err)
 		return
@@ -237,15 +207,4 @@ func requestText(r *Request, who, link string) string {
 		text += "\nPay here: " + link
 	}
 	return text
-}
-
-// payeeText names the payee in plain text: @username, else their name.
-func payeeText(r *Request) string {
-	switch {
-	case r.Payee.Username != "":
-		return "@" + r.Payee.Username
-	case r.Payee.Name != "":
-		return r.Payee.Name
-	}
-	return "the person " + r.Sender + " mentioned" // only without a Mentioner
 }

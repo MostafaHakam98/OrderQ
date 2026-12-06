@@ -2,9 +2,13 @@ package api
 
 // ordersIn is chatID's orders that keep accepts, oldest first.
 func (svc *Service) ordersIn(chatID string, keep func(*Order) bool) []*Order {
+	return filter(svc.orders, func(o *Order) bool { return o.ChatID == chatID && keep(o) })
+}
+
+func filter(orders []*Order, keep func(*Order) bool) []*Order {
 	var out []*Order
-	for _, o := range svc.orders {
-		if o.ChatID == chatID && keep(o) {
+	for _, o := range orders {
+		if keep(o) {
 			out = append(out, o)
 		}
 	}
@@ -18,7 +22,8 @@ func isActive(o *Order) bool { return o.Status == StatusOpen || o.Status == Stat
 
 func isSplit(o *Order) bool { return o.Status == StatusSplit }
 
-func (svc *Service) byReply(m Message, orders []*Order) *Order {
+// byReply is the order m replies to (its first message or its summary), or nil.
+func byReply(m Message, orders []*Order) *Order {
 	if m.ReplyToMsgID == "" {
 		return nil
 	}
@@ -31,34 +36,21 @@ func (svc *Service) byReply(m Message, orders []*Order) *Order {
 }
 
 // route picks the order a message is about: the order replied to, else the
-// one the LLM named, else the only active order the intent fits (items and
-// "close" fit open orders, prices and totals fit closed ones).
+// one the LLM named, else the only active order the intent fits (its
+// intentRule's routeTo).
 //
 // When it can't tell, it returns the orders it could be (to ask the sender).
 func (svc *Service) route(m Message, in Interpretation, active []*Order) (*Order, []*Order) {
-	if o := svc.byReply(m, active); o != nil {
+	if o := byReply(m, active); o != nil {
 		return o, nil
 	}
-	fits := map[string]string{IntentOrderList: StatusOpen, IntentOrderChanges: StatusOpen, IntentClose: StatusOpen,
-		IntentSetPrices: StatusClosed, IntentSetTotal: StatusClosed}
-	if status, ok := fits[in.Intent]; ok {
-		var filtered []*Order
-		for _, o := range active {
-			if o.Status == status {
-				filtered = append(filtered, o)
-			}
-		}
-		if len(filtered) > 0 {
-			active = filtered
+	if status := intentRules[in.Intent].routeTo; status != "" {
+		if fit := filter(active, func(o *Order) bool { return o.Status == status }); len(fit) > 0 {
+			active = fit
 		}
 	}
 	if ref := norm(in.OrderRef); ref != "" {
-		var matches []*Order
-		for _, o := range active {
-			if norm(o.Restaurant) == ref {
-				matches = append(matches, o)
-			}
-		}
+		matches := filter(active, func(o *Order) bool { return norm(o.Restaurant) == ref })
 		if len(matches) == 1 {
 			return matches[0], nil
 		}
@@ -72,9 +64,10 @@ func (svc *Service) route(m Message, in Interpretation, active []*Order) (*Order
 	return nil, active
 }
 
+// context is what the LLM is told along with m.
 func (svc *Service) context(m Message, active []*Order) Context {
 	c := Context{BotUsername: svc.username, Message: m.Text}
-	if o := svc.byReply(m, active); o != nil {
+	if o := byReply(m, active); o != nil {
 		c.ReplyToOrder = o.Restaurant
 	}
 	c.KnownRestaurants = svc.restaurants()

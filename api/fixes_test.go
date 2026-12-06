@@ -90,7 +90,7 @@ func TestOpenWithoutMentionExplains(t *testing.T) {
 	if h.msg.reactions[id] != ReactHuh || len(h.b.orders) != 1 {
 		t.Fatalf("reaction %q, %d orders", h.msg.reactions[id], len(h.b.orders))
 	}
-	if why := h.b.reasons["g/"+id]; !strings.Contains(why, "@orderbot order from Lamada") {
+	if why := h.why(id); !strings.Contains(why, "@orderbot order from Lamada") {
 		t.Fatalf("reason: %q", why)
 	}
 }
@@ -111,9 +111,9 @@ func TestWhoShowsCountsOnlyWhenUseful(t *testing.T) {
 	}
 }
 
-// A payment reminder lists, per person, everything they owe. Their 👍 on it
-// marks all of it paid; removing it unmarks it; other people's 👍 marks only
-// their own shares.
+// Each order with someone owing gets its own payment reminder. A 👍 on one
+// marks the reactor's shares of that order paid (not of the other order);
+// removing it unmarks them.
 func TestReminderReactionPaysEverythingListed(t *testing.T) {
 	h := newHarness(t)
 	split := func(initiator Member, restaurant string, total float64) *Order {
@@ -132,20 +132,22 @@ func TestReminderReactionPaysEverythingListed(t *testing.T) {
 	costa := split(ali, "Costa", 120)
 
 	h.b.remindChat(context.Background(), "g")
-	rem := h.msg.sent[len(h.msg.sent)-1]
-	want := `Payment reminder
+	sent := h.msg.sent[len(h.msg.sent)-2:]
+	remLamada, remCosta := sent[0], sent[1]
+	wantLamada := `Payment reminder: Lamada
+• Omar: 50.00
+• Marven Fawzy: 50.00
 
-Omar:
-• 50.00 to @islam_a (Lamada)
-• 60.00 to Ali (Costa)
+Transfer to @islam_a
+React 👍 here after you pay.`
+	wantCosta := `Payment reminder: Costa
+• Omar: 60.00
+• Marven Fawzy: 60.00
 
-Marven Fawzy:
-• 50.00 to @islam_a (Lamada)
-• 60.00 to Ali (Costa)
-
-React 👍 here after you pay: it marks everything under your name as paid.`
-	if rem.text != want {
-		t.Fatalf("reminder:\n%s", rem.text)
+Transfer to Ali
+React 👍 here after you pay.`
+	if remLamada.text != wantLamada || remCosta.text != wantCosta {
+		t.Fatalf("reminders:\n%s\n---\n%s", remLamada.text, remCosta.text)
 	}
 	paid := func(o *Order, m Member) bool {
 		for _, s := range o.Shares {
@@ -157,33 +159,28 @@ React 👍 here after you pay: it marks everything under your name as paid.`
 		return false
 	}
 
-	// Omar's 👍 on the reminder pays both his shares, and both splits show it.
-	h.react(omar, rem.id, ReactOK)
-	if !paid(lamada, omar) || !paid(costa, omar) || paid(lamada, marv) || paid(costa, marv) {
-		t.Fatal("omar's 👍 should pay exactly his two shares")
+	// Omar's 👍 on the Lamada reminder pays his Lamada share only.
+	h.react(omar, remLamada.id, ReactOK)
+	if !paid(lamada, omar) || paid(costa, omar) || paid(lamada, marv) {
+		t.Fatal("omar's 👍 should pay exactly his Lamada share")
 	}
-	if !strings.Contains(h.msg.edits[lamada.SplitMsgID], "✓ Omar") || !strings.Contains(h.msg.edits[costa.SplitMsgID], "✓ Omar") {
-		t.Fatal("split messages not updated")
+	if !strings.Contains(h.msg.edits[lamada.SplitMsgID], "✓ Omar") {
+		t.Fatal("split message not updated")
 	}
 
-	// Removing it unmarks both.
-	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: rem.id, From: omar, Emoji: ReactOK, Added: false})
-	if paid(lamada, omar) || paid(costa, omar) {
+	// Removing it unmarks it.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: remLamada.id, From: omar, Emoji: ReactOK, Added: false})
+	if paid(lamada, omar) {
 		t.Fatal("removing the 👍 didn't unmark")
 	}
 
 	// A newer reminder doesn't stop the older one from working, and it
 	// survives a restart.
 	h.b.remindChat(context.Background(), "g")
-	b, err := New(Config{Chat: h.msg, Model: h.llm, Store: h.st, BotUsername: "orderbot", Location: h.b.loc,
-		Now: func() time.Time { return h.now }, Rand: h.b.rnd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.b = b
-	h.react(marv, rem.id, ReactOK)
+	h.restart()
+	h.react(marv, remCosta.id, ReactOK)
 	lamada, costa = h.b.orders[0], h.b.orders[1]
-	if !paid(lamada, marv) || !paid(costa, marv) || paid(lamada, omar) {
+	if !paid(costa, marv) || paid(lamada, marv) || paid(costa, omar) {
 		t.Fatal("older reminder didn't work after a restart")
 	}
 }

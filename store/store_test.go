@@ -30,35 +30,43 @@ func TestStore(t *testing.T) {
 		t.Fatalf("not deleted: %v", orders)
 	}
 
-	if err := s.Learn("Lamada", []string{"Crispy Zinger Tortella"}, map[string]string{"zinger tortella": "Crispy Zinger Tortella"}); err != nil {
+	// Learning again under the same keys adds to, and renames, what is known.
+	if err := s.Learn("lamada", "Lamada", map[string]string{"crispy zinger tortella": "Crispy Zinger Tortella"},
+		map[string]string{"zinger tortella": "Crispy Zinger Tortella"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Learn("lamada", []string{"Sauce Gebna"}, nil); err != nil {
+	if err := s.Learn("lamada", "LAMADA", map[string]string{"sauce gebna": "Sauce Gebna", "crispy zinger tortella": "Crispy zinger tortella"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := s.Restaurants()
-	items, _ := s.Items("LAMADA")
-	aliases, _ := s.Aliases("Lamada")
-	if len(rs) != 1 || len(items) != 2 || aliases["zinger tortella"] != "Crispy Zinger Tortella" {
+	items, _ := s.Items("lamada")
+	aliases, _ := s.Aliases("lamada")
+	if len(rs) != 1 || rs[0] != "LAMADA" || len(items) != 2 || items[0] != "Crispy zinger tortella" ||
+		aliases["zinger tortella"] != "Crispy Zinger Tortella" {
 		t.Fatalf("learn: %v %v %v", rs, items, aliases)
 	}
 
-	// Invisible format characters from copy-pastes must not create new keys.
-	if err := s.Learn("La\u2060mada", []string{"Fries"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.Items("lamada\u200b"); len(got) != 3 {
-		t.Fatalf("format chars split the key: %v", got)
-	}
-	if rs, _ := s.Restaurants(); len(rs) != 1 {
-		t.Fatalf("format chars made a new restaurant: %v", rs)
-	}
-
-	if err := s.LinkName("c1", "Marven", "42"); err != nil {
+	if err := s.LinkName("c1", "marven", "42"); err != nil {
 		t.Fatal(err)
 	}
 	links, _ := s.NameLinks("c1")
 	if links["marven"] != "42" {
 		t.Fatalf("links: %v", links)
+	}
+
+	if err := s.SavePayLink("c1", "42", "https://ipn.eg/S/a/instapay/1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePayLink("c1", "42", "https://ipn.eg/S/a/instapay/2"); err != nil {
+		t.Fatal(err)
+	}
+	if pl, _ := s.PayLinks("c1"); pl["42"] != "https://ipn.eg/S/a/instapay/2" {
+		t.Fatalf("pay links: %v", pl)
+	}
+	if err := s.DeletePayLink("c1", "42"); err != nil {
+		t.Fatal(err)
+	}
+	if pl, _ := s.PayLinks("c1"); len(pl) != 0 {
+		t.Fatalf("pay link not deleted: %v", pl)
 	}
 }

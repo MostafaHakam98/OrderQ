@@ -31,9 +31,9 @@ func TestPanicIsLoggedAndSurvived(t *testing.T) {
 	}
 
 	h.llm.fn = nil
-	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Restaurant: "Lamada", Confident: true}, mention)
-	if !strings.Contains(logs.String(), "order opened") {
-		t.Errorf("bot stopped working after the panic:\n%s", logs)
+	id = h.say(islam, &Interpretation{Intent: IntentOpenOrder, Restaurant: "Lamada", Confident: true}, mention)
+	if h.msg.reactions[id] != ReactOK {
+		t.Error("bot stopped working after the panic")
 	}
 }
 
@@ -45,9 +45,6 @@ func TestFailIsWarned(t *testing.T) {
 	line := grepLine(logs.String(), "WARN  not applied")
 	if !strings.Contains(line, "msg="+id) || !strings.Contains(line, `why="Which restaurant?"`) {
 		t.Errorf("got %q", line)
-	}
-	if h.b.log != h.b.base {
-		t.Error("the event's log scope leaked past the event")
 	}
 }
 

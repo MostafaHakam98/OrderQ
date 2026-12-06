@@ -2,8 +2,15 @@ package api
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"time"
+)
+
+// Orders never split are deleted retention after opening; settled ones
+// settledFor after settling (see docs/data-retention.md).
+const (
+	retention  = 7 * 24 * time.Hour
+	settledFor = 2 * 24 * time.Hour
 )
 
 // Tick runs the timed jobs: auto-close, the daily reminder, Instapay
@@ -16,14 +23,7 @@ func (svc *Service) Tick(ctx context.Context) {
 	now := svc.now()
 
 	for _, o := range svc.orders {
-		if o.Status != StatusOpen {
-			continue
-		}
-		closesAt := o.ClosesAt
-		if closesAt.IsZero() { // no cutoff given: the configured default
-			closesAt = o.CreatedAt.Add(svc.defaultCutoff)
-		}
-		if now.Before(closesAt) {
+		if o.Status != StatusOpen || now.Before(o.ClosesAt) {
 			continue
 		}
 		if len(o.Lines) == 0 {
@@ -81,7 +81,7 @@ func expired(o *Order, now time.Time) bool {
 	switch {
 	case !o.SettledAt.IsZero():
 		return now.Sub(o.SettledAt) >= settledFor
-	case o.Status == StatusOpen, o.Status == StatusClosed:
+	case isActive(o):
 		return now.Sub(o.CreatedAt) >= retention
 	}
 	return false
@@ -90,29 +90,26 @@ func expired(o *Order, now time.Time) bool {
 // settled orders are done with: cancelled, or split and everyone has paid.
 // They are deleted settledFor after settling (see docs/data-retention.md).
 func settled(o *Order) bool {
-	return o.Status == StatusCancelled || (o.Status == StatusSplit && !owes(o))
+	return o.Status == StatusCancelled || (isSplit(o) && unpaid(o) == 0)
 }
 
-func owes(o *Order) bool {
-	if o.Status != StatusSplit {
-		return false
-	}
-	for _, s := range o.Shares {
-		if !s.Paid {
-			return true
-		}
-	}
-	return false
-}
+// owes says whether someone still owes money on o.
+func owes(o *Order) bool { return isSplit(o) && unpaid(o) > 0 }
 
-// pickReminder picks a random time between 10:00 and 19:00 (bot location),
-// today if still ahead of after, otherwise tomorrow.
+// The daily payment reminder goes out at a random time in these hours.
+const (
+	reminderDayStart = 10
+	reminderDayEnd   = 19
+)
+
+// pickReminder picks a random time in reminder hours (bot location), today
+// if still ahead of after, otherwise tomorrow.
 func (svc *Service) pickReminder(after time.Time) time.Time {
 	day := after.In(svc.loc)
 	for i := 0; ; i++ {
 		d := day.AddDate(0, 0, i)
-		start := time.Date(d.Year(), d.Month(), d.Day(), 10, 0, 0, 0, svc.loc)
-		t := start.Add(time.Duration(svc.rnd.Int64N(int64(9 * time.Hour))))
+		start := time.Date(d.Year(), d.Month(), d.Day(), reminderDayStart, 0, 0, 0, svc.loc)
+		t := start.Add(time.Duration(svc.rnd.Int64N(int64((reminderDayEnd - reminderDayStart) * time.Hour))))
 		if t.After(after) {
 			return t
 		}
@@ -130,51 +127,49 @@ func (svc *Service) remind(ctx context.Context) {
 	}
 }
 
-// remindChat sends one chat its payment reminder, listing every order there
-// that someone still owes on. It reports whether there was anything to send.
+// remindChat sends one chat its payment reminders: one message per order
+// there that someone still owes on, so a 👍 on it pays the reactor's shares
+// of that order. It reports whether there was anything to send.
 func (svc *Service) remindChat(ctx context.Context, chatID string) bool {
 	owing := svc.ordersIn(chatID, owes)
 	if len(owing) == 0 {
 		return false
 	}
 	svc.orient(ctx, chatID)
-	svc.linkShares(chatID, owing)
-	mn, canMention := svc.msg.(Mentioner)
-	debtor := shareName
+	svc.linkShares(ctx, chatID, owing)
+	links := svc.payLinks(chatID)
+	for _, o := range owing {
+		svc.remindOrder(ctx, o, links[o.InitiatorID])
+	}
+	return true
+}
+
+// remindOrder sends the payment reminder of one order, mentioning who owes.
+func (svc *Service) remindOrder(ctx context.Context, o *Order, payLink string) {
 	var ids []string
-	if canMention {
-		debtor = func(s *Share) string {
-			if s.AccountID == "" || strings.HasPrefix(s.AccountID, "dev:") {
-				return shareName(s) // nobody to mention: the name as written
-			}
-			m, ok := svc.members[chatID][s.AccountID]
-			if !ok {
-				m = Member{ID: s.AccountID, Name: s.Name, Username: s.Username}
-			}
-			ids = append(ids, s.AccountID)
-			return mn.MentionText(m)
+	debtor := func(s *Share) string {
+		if s.AccountID == "" || isDevAccount(s.AccountID) { // nobody to mention: the name as written
+			return atName(Member{Name: s.Name, Username: s.Username})
 		}
+		m, ok := svc.members[o.ChatID][s.AccountID]
+		if !ok {
+			m = Member{ID: s.AccountID, Name: s.Name, Username: s.Username}
+		}
+		if !slices.Contains(ids, s.AccountID) {
+			ids = append(ids, s.AccountID)
+		}
+		return svc.msg.MentionText(m)
 	}
-	links, _ := svc.st.PayLinks(chatID)
-	text, listed := reminderText(owing, svc.initiator, debtor, func(o *Order) string { return links[o.InitiatorID] })
-	var id string
-	var err error
-	if canMention {
-		id, err = mn.SendMentions(ctx, chatID, text, ids, false)
-	} else {
-		id, err = svc.msg.SendText(ctx, chatID, text)
-	}
+	text, listed := reminderText(o, svc.initiator(o), debtor, payLink)
+	id, err := svc.msg.SendMentions(ctx, o.ChatID, text, ids, false)
 	if err != nil {
-		svc.log.Error("send payment reminder failed", "chat", chatID, "orders", len(owing), "impact", "no reminder today", "err", err)
-		return true
+		svc.log.Error("send payment reminder failed", "chat", o.ChatID, "order", o.ref(), "impact", "no reminder for this order today", "err", err)
+		return
 	}
-	svc.log.Info("payment reminder sent", "chat", chatID, "orders", len(owing), "unpaid", len(listed),
+	svc.log.Info("payment reminder sent", "chat", o.ChatID, "order", o.ref(), "unpaid", len(listed),
 		"mentioned", len(ids), "reminder_msg", id)
 	for _, s := range listed {
 		s.Reminders = append(s.Reminders, id)
 	}
-	for _, o := range owing {
-		svc.save(o)
-	}
-	return true
+	svc.save(o)
 }

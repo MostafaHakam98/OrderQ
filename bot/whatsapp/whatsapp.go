@@ -30,9 +30,9 @@ import (
 	"orderbot/api"
 )
 
-// Name is how the bot refers to itself in text sent to the api, so a
+// name is how the bot refers to itself in text sent to the api, so a
 // mention like "@201001234567" reads as "@orderbot".
-const Name = "orderbot"
+const name = "orderbot"
 
 const memory = 5000 // how many recent messages to remember (for reactions and photos)
 
@@ -55,9 +55,6 @@ type Client struct {
 func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 	if log == nil {
 		log = slog.Default()
-	}
-	if dbPath == "" {
-		dbPath = "/data/whatsapp.db"
 	}
 	container, err := sqlstore.New(context.Background(), "sqlite",
 		"file:"+dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", waLogger{log, "whatsapp-db"})
@@ -102,7 +99,7 @@ func New(dbPath, phone string, log *slog.Logger) (*Client, error) {
 // the name used for mentions.
 func (c *Client) Connect(ctx context.Context) (string, error) {
 	if c.cli.Store.ID != nil {
-		return Name, c.cli.Connect()
+		return name, c.cli.Connect()
 	}
 	if c.phone == "" {
 		return "", errors.New("this WhatsApp session isn't linked yet: set WHATSAPP_PHONE to the bot's number (digits only, e.g. 201001234567)")
@@ -125,7 +122,7 @@ func (c *Client) Connect(ctx context.Context) (string, error) {
 		switch item.Event {
 		case "success":
 			c.log.Info("whatsapp linked")
-			return Name, nil
+			return name, nil
 		case "code":
 			continue
 		default:
@@ -245,12 +242,11 @@ func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
 		}
 	}
 	for _, u := range self { // "@201001234567" -> "@orderbot" for the LLM
-		out.Text = strings.ReplaceAll(out.Text, "@"+u, "@"+Name)
+		out.Text = strings.ReplaceAll(out.Text, "@"+u, "@"+name)
 	}
 	return out, nil
 }
 
-// SendText sends a plain text message.
 func (c *Client) SendText(ctx context.Context, chatID, text string) (string, error) {
 	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)
@@ -358,7 +354,6 @@ func mentionMessage(text string, ids []string, self []string) *waE2E.Message {
 	}}
 }
 
-// EditText edits one of the bot's own messages.
 func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error {
 	c.stopTyping(chatID)
 	jid, err := types.ParseJID(chatID)

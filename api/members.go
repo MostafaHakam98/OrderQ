@@ -2,18 +2,32 @@ package api
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-// initiator names who started o (and paid the restaurant): their @username
-// when the bot has seen it, else their display name.
-func (svc *Service) initiator(o *Order) string {
-	if m, ok := svc.members[o.ChatID][o.InitiatorID]; ok && m.Username != "" {
+// atName names m as @username when known, else by name.
+func atName(m Member) string {
+	if m.Username != "" {
 		return "@" + m.Username
 	}
-	return o.InitiatorName
+	return m.Name
+}
+
+// member is account id as the bot knows them in a chat (only the id if it
+// doesn't).
+func (svc *Service) member(chatID, id string) Member {
+	if m, ok := svc.members[chatID][id]; ok {
+		return m
+	}
+	return Member{ID: id}
+}
+
+// initiator names who started o (and paid the restaurant).
+func (svc *Service) initiator(o *Order) string {
+	return atName(Member{Name: o.InitiatorName, Username: svc.member(o.ChatID, o.InitiatorID).Username})
 }
 
 // remember records a member of a chat, keeping a name or username already
@@ -71,7 +85,7 @@ func (svc *Service) orient(ctx context.Context, chatID string) {
 // linkShares gives unpaid shares that have only a written name the account
 // that name now matches (a stored link, or a member found since the split),
 // so reminders can mention them and their 👍 counts.
-func (svc *Service) linkShares(chatID string, orders []*Order) {
+func (svc *Service) linkShares(ctx context.Context, chatID string, orders []*Order) {
 	resolve := svc.resolver(chatID)
 	for _, o := range orders {
 		for _, s := range o.Shares {
@@ -79,9 +93,7 @@ func (svc *Service) linkShares(chatID string, orders []*Order) {
 				continue
 			}
 			if id := resolve(s.Name); id != "" {
-				s.AccountID = id
-				s.Username = svc.members[chatID][id].Username
-				svc.log.Info("share linked to account", "order", o.ref(), "share", s.Key)
+				svc.claim(ctx, o, s, svc.member(chatID, id))
 			}
 		}
 	}
@@ -89,7 +101,7 @@ func (svc *Service) linkShares(chatID string, orders []*Order) {
 
 // learnOwnNames stores, as the sender's, names they wrote in an order that
 // are one of their own names: Islam Ahmed writing "latte (islam)" or
-// "latte (ahmed)" means himself, from now on. This is the only place a part
+// "latte (ahmed)" means them, from now on. This is the only place a part
 // of a name counts: written names are otherwise matched to members only by
 // full name, first name or username (see nameMatches), so people with similar
 // names don't compete. A name already linked, or that fits another member,
@@ -98,7 +110,7 @@ func (svc *Service) learnOwnNames(m Message, written []NameQty) {
 	if len(written) == 0 {
 		return
 	}
-	links, _ := svc.st.NameLinks(m.ChatID)
+	links := svc.nameLinks(m.ChatID)
 	for _, n := range written {
 		k := norm(n.Name)
 		if k == "" || links[k] != "" || !ownName(k, m.From) {
@@ -145,7 +157,7 @@ func listNames(lines []ItemLine) []NameQty {
 // then the username / display name / first name of members the bot knows
 // (from their messages, or the group's member list).
 func (svc *Service) resolver(chatID string) resolver {
-	links, _ := svc.st.NameLinks(chatID)
+	links := svc.nameLinks(chatID)
 	members := svc.members[chatID]
 	return func(name string) string {
 		n := norm(name)
@@ -165,12 +177,52 @@ func (svc *Service) resolver(chatID string) resolver {
 	}
 }
 
+// nameLinks is the chat's stored name -> account links (see LinkName). On a
+// store error it logs and returns none.
+func (svc *Service) nameLinks(chatID string) map[string]string {
+	links, err := svc.st.NameLinks(chatID)
+	if err != nil {
+		svc.log.Error("store: load name links failed", "chat", chatID, "impact", "\"I'm X\" and learned names not matched", "err", err)
+		return map[string]string{}
+	}
+	return links
+}
+
+// mentioned is the first person m mentions, other than the bot: one the
+// platform reported, else a Telegram-style @username, matched to a member the
+// bot has seen when it can.
+func (svc *Service) mentioned(m Message) (Member, bool) {
+	if len(m.Mentions) > 0 {
+		p := m.Mentions[0]
+		if seen, ok := svc.members[m.ChatID][p.ID]; ok && p.ID != "" {
+			return seen, true
+		}
+		return p, true
+	}
+	for _, s := range atUsernameRe.FindAllStringSubmatch(m.Text, -1) {
+		u := s[1]
+		if strings.EqualFold(u, svc.username) {
+			continue
+		}
+		for _, seen := range svc.members[m.ChatID] {
+			if strings.EqualFold(seen.Username, u) {
+				return seen, true
+			}
+		}
+		return Member{Username: u}, true
+	}
+	return Member{}, false
+}
+
+// A mention, not the "@" inside an address like mennawaleedd@instapay.
+var atUsernameRe = regexp.MustCompile(`(?:^|[^\w.@])@([A-Za-z0-9_]{3,32})`)
+
 // nameMatches says whether written name n (normalized) can mean member m.
 func nameMatches(n string, m Member) bool {
 	if n == "" {
 		return false
 	}
-	if m.Username != "" && n == norm(strings.TrimPrefix(m.Username, "@")) {
+	if m.Username != "" && n == norm(m.Username) {
 		return true
 	}
 	full := norm(m.Name)

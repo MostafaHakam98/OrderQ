@@ -102,7 +102,7 @@ func TestRetriesWhenUnavailable(t *testing.T) {
 	g := New("k", "m1", "")
 	g.BaseURL, g.Backoff, g.Log = srv.URL, []time.Duration{time.Millisecond}, nil
 
-	// Two 503s, then success: within the default 2 retries.
+	// Two 503s, then success: within the default retries.
 	in, err := g.Interpret(context.Background(), api.Context{})
 	if err != nil || in.Intent != "none" || calls != 3 {
 		t.Fatalf("err %v, intent %q, calls %d", err, in.Intent, calls)

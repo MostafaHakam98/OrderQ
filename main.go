@@ -1,26 +1,15 @@
 // Command orderbot runs the group order bot: one binary, one container.
 //
-//	bot (Telegram or WhatsApp)  ->  api (order logic)  ->  model (Gemini)
+//	bot (Telegram or WhatsApp)  ->  api (order logic)  ->  model (Gemini or OpenAI-compatible)
 //	                                    |
 //	                                  store (SQLite)
 //
-// Environment:
+// Environment (the model's is in package model):
 //
 //	PLATFORM                telegram (default) or whatsapp
 //	TELEGRAM_TOKEN          bot token from @BotFather (PLATFORM=telegram)
 //	WHATSAPP_PHONE          the bot's number, digits only, to link it the first time (PLATFORM=whatsapp)
 //	WHATSAPP_DB             WhatsApp login session (default /data/whatsapp.db)
-//	MODEL_PROVIDER          gemini (default) or openai (any OpenAI-compatible server, e.g. a self-hosted model)
-//	MODEL_RETRIES           retries when the model is unavailable (default 3, i.e. 4 attempts; 0 = off);
-//	                        GEMINI_RETRIES is still read when this isn't set
-//	GEMINI_API_KEY          Google AI Studio key (required for gemini)
-//	GEMINI_MODEL            Gemini model (default gemini-flash-latest)
-//	GEMINI_THINKING         Gemini 3 thinking level: minimal (default), low, medium, high, or off
-//	OPENAI_BASE_URL         the server's API root, without /chat/completions (required for openai),
-//	                        e.g. http://localhost:11434/v1 for Ollama
-//	OPENAI_MODEL            model name on that server (required for openai)
-//	OPENAI_API_KEY          sent as a Bearer token, if the server needs one
-//	OPENAI_THINKING         1 = let reasoning models think first (slower; default off)
 //	DB_PATH                 SQLite file (default /data/orderbot.db)
 //	DEFAULT_CUTOFF_MINUTES  orders opened without a cutoff close after this (default 30)
 //	DEV_IMPERSONATE         1 = testing: "as ali: ..." acts as Ali, "remind" sends the
@@ -33,7 +22,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -46,15 +34,14 @@ import (
 	"orderbot/api"
 	"orderbot/bot"
 	"orderbot/logx"
-	"orderbot/model/gemini"
-	"orderbot/model/openai"
+	"orderbot/model"
 	"orderbot/store"
 )
 
 func main() {
-	cairo, err := time.LoadLocation("Africa/Cairo")
+	cairo, err := time.LoadLocation("Africa/Cairo") // embedded by time/tzdata, so it can't be missing
 	if err != nil {
-		cairo = time.UTC
+		panic(err)
 	}
 	log, err := logx.FromEnv(cairo)
 	if err != nil {
@@ -62,28 +49,24 @@ func main() {
 		log.Error("fatal: bad config", "err", err)
 		os.Exit(1)
 	}
-	if err := run(log); err != nil {
+	if err := run(log, cairo); err != nil {
 		log.Error("fatal: bot stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
-	retriesVar := "MODEL_RETRIES"
-	if os.Getenv(retriesVar) == "" && os.Getenv("GEMINI_RETRIES") != "" {
-		retriesVar = "GEMINI_RETRIES"
-	}
-	retries, err := intEnv(retriesVar, gemini.DefaultRetries, 0)
+func run(log *slog.Logger, loc *time.Location) error {
+	llm, err := model.FromEnv(log)
 	if err != nil {
 		return err
 	}
-	model, err := newModel(envOr("MODEL_PROVIDER", "gemini"), retries, log)
-	if err != nil {
-		return err
-	}
-	cutoffMinutes, err := intEnv("DEFAULT_CUTOFF_MINUTES", 30, 1)
-	if err != nil {
-		return err
+	cutoff := 30 * time.Minute
+	if v := os.Getenv("DEFAULT_CUTOFF_MINUTES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return fmt.Errorf("DEFAULT_CUTOFF_MINUTES must be a whole number of at least 1, got %q", v)
+		}
+		cutoff = time.Duration(n) * time.Minute
 	}
 	dbPath := envOr("DB_PATH", "/data/orderbot.db")
 	dev := os.Getenv("DEV_IMPERSONATE") == "1"
@@ -91,9 +74,9 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// bot: the chat platform, chosen by config.
+	platformName := envOr("PLATFORM", "telegram")
 	platform, err := bot.New(bot.Config{
-		Platform:      os.Getenv("PLATFORM"),
+		Platform:      platformName,
 		TelegramToken: os.Getenv("TELEGRAM_TOKEN"),
 		WhatsAppDB:    envOr("WHATSAPP_DB", "/data/whatsapp.db"),
 		WhatsAppPhone: os.Getenv("WHATSAPP_PHONE"),
@@ -102,29 +85,27 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.Info("connecting", "platform", envOr("PLATFORM", "telegram"))
+	log.Info("connecting", "platform", platformName)
 	name, err := platform.Connect(ctx)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 
-	// api: the order logic, with its store.
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dbPath, err)
 	}
 	defer st.Close()
-	cutoff := time.Duration(cutoffMinutes) * time.Minute
-	service, err := api.New(api.Config{Chat: platform, Model: model.Model, Store: st, BotUsername: name, Log: log,
-		DevImpersonate: dev, DefaultCutoff: cutoff})
+	service, err := api.New(api.Config{Chat: platform, Model: llm.Model, Store: st, BotUsername: name, Location: loc,
+		Log: log, DevImpersonate: dev, DefaultCutoff: cutoff})
 	if err != nil {
 		return err
 	}
 	if dev {
 		log.Warn("DEV_IMPERSONATE is on: 'as <name>: ...' messages act as other people. Turn it off for real groups.")
 	}
-	log.Info("started", "platform", envOr("PLATFORM", "telegram"), "bot", "@"+name, "provider", model.provider,
-		"model", model.name, "thinking", model.thinking, "retries", retries, "default_cutoff", cutoff, "db", dbPath)
+	log.Info("started", "platform", platformName, "bot", "@"+name, "provider", llm.Provider,
+		"model", llm.Name, "thinking", llm.Thinking, "retries", llm.Retries, "default_cutoff", cutoff, "db", dbPath)
 
 	go func() {
 		t := time.NewTicker(15 * time.Second)
@@ -143,55 +124,9 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// llm is the configured model and what to log about it.
-type llm struct {
-	api.Model
-	provider, name, thinking string
-}
-
-// newModel builds the model chosen by MODEL_PROVIDER from its environment.
-func newModel(provider string, retries int, log *slog.Logger) (llm, error) {
-	switch provider {
-	case "gemini":
-		key := os.Getenv("GEMINI_API_KEY")
-		if key == "" {
-			return llm{}, errors.New("GEMINI_API_KEY must be set (see .env.example)")
-		}
-		g := gemini.New(key, os.Getenv("GEMINI_MODEL"), os.Getenv("GEMINI_THINKING"))
-		g.Retries, g.Log = retries, log
-		return llm{g, provider, g.Model, g.Thinking}, nil
-	case "openai":
-		base, name := os.Getenv("OPENAI_BASE_URL"), os.Getenv("OPENAI_MODEL")
-		if base == "" || name == "" {
-			return llm{}, errors.New("MODEL_PROVIDER=openai needs OPENAI_BASE_URL and OPENAI_MODEL (see .env.example)")
-		}
-		c := openai.New(base, name, os.Getenv("OPENAI_API_KEY"))
-		c.Thinking = os.Getenv("OPENAI_THINKING") == "1"
-		c.Retries, c.Log = retries, log
-		thinking := "off"
-		if c.Thinking {
-			thinking = "on"
-		}
-		return llm{c, provider, name, thinking}, nil
-	}
-	return llm{}, fmt.Errorf("MODEL_PROVIDER must be gemini or openai, got %q", provider)
-}
-
 func envOr(name, def string) string {
 	if v := os.Getenv(name); v != "" {
 		return v
 	}
 	return def
-}
-
-func intEnv(name string, def, min int) (int, error) {
-	v := os.Getenv(name)
-	if v == "" {
-		return def, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < min {
-		return 0, fmt.Errorf("%s must be a whole number of at least %d, got %q", name, min, v)
-	}
-	return n, nil
 }

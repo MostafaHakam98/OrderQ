@@ -79,8 +79,8 @@ func TestRunAndSend(t *testing.T) {
 
 	c := New("TOKEN", nil)
 	c.base = srv.URL
-	if me, err := c.Me(context.Background()); err != nil || me.Username != "OrderBot" {
-		t.Fatalf("me: %v %+v", err, me)
+	if name, err := c.Connect(context.Background()); err != nil || name != "OrderBot" {
+		t.Fatalf("connect: %v %q", err, name)
 	}
 
 	rec := &recorder{}

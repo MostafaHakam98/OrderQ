@@ -18,15 +18,13 @@ import (
 
 // Reactions the bot uses. All exist in Telegram's reaction set.
 const (
-	ReactOK   = "👍" // understood and applied; also the "I paid" reaction on the split
-	ReactHuh  = "🤔" // not understood / not allowed / LLM unavailable: nothing changed
-	ReactLook = "👀" // applied, but something needs attention
-	// Orders never split are deleted retention after opening; settled ones
-	// settledFor after settling.
-	retention  = 7 * 24 * time.Hour
-	settledFor = 2 * 24 * time.Hour
-	maxReasons = 500
+	ReactOK    = "👍" // understood and applied; also the "I paid" reaction on the split
+	ReactHuh   = "🤔" // not understood / not allowed / LLM unavailable: nothing changed
+	ReactLook  = "👀" // applied, but something needs attention
+	ReactSaved = "💳" // a payment link was saved
 )
+
+const maxReasons = 500
 
 // Config wires the service.
 type Config struct {
@@ -34,7 +32,7 @@ type Config struct {
 	Model       Model
 	Store       Store
 	BotUsername string
-	Location    *time.Location // for reminders; default Africa/Cairo
+	Location    *time.Location // where reminder hours and cutoff times are (required)
 	Now         func() time.Time
 	Rand        *rand.Rand
 	Log         *slog.Logger
@@ -43,7 +41,7 @@ type Config struct {
 	// "as ali: paid" / "as ali: unpaid" act like Ali's 👍 on the latest split.
 	DevImpersonate bool
 	// DefaultCutoff closes orders that were opened without a cutoff time
-	// (default 30 minutes after opening).
+	// this long after opening (required).
 	DefaultCutoff time.Duration
 }
 
@@ -76,18 +74,11 @@ func New(c Config) (*Service, error) {
 	svc := &Service{msg: c.Chat, llm: c.Model, st: c.Store, username: c.BotUsername, loc: c.Location,
 		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate, defaultCutoff: c.DefaultCutoff,
 		members: map[string]map[string]Member{}, oriented: map[string]time.Time{}, reasons: map[string]string{}, pending: map[string]*pendingChoice{}}
-	if svc.loc == nil {
-		loc, err := time.LoadLocation("Africa/Cairo")
-		if err != nil {
-			return nil, err
-		}
-		svc.loc = loc
+	if svc.loc == nil || svc.defaultCutoff <= 0 {
+		return nil, fmt.Errorf("api: Config needs a Location and a DefaultCutoff")
 	}
 	if svc.now == nil {
 		svc.now = time.Now
-	}
-	if svc.defaultCutoff <= 0 {
-		svc.defaultCutoff = 30 * time.Minute
 	}
 	if svc.rnd == nil {
 		svc.rnd = rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
@@ -107,8 +98,16 @@ func New(c Config) (*Service, error) {
 			continue
 		}
 		o.ID = id
-		if o.Status == StatusSplit { // split before initiators were marked paid
-			markInitiatorPaid(o.InitiatorID, o.Shares)
+		// Orders from before 2026-12-07 may have no close time (it was
+		// worked out at each tick), and initiators' shares that aren't marked
+		// paid (split before that was done).
+		if o.Status == StatusOpen && o.ClosesAt.IsZero() {
+			o.ClosesAt = o.CreatedAt.Add(svc.defaultCutoff)
+		}
+		for _, s := range o.Shares {
+			if s.AccountID != "" {
+				o.claim(s, Member{ID: s.AccountID, Username: s.Username})
+			}
 		}
 		svc.orders = append(svc.orders, o)
 	}
@@ -139,7 +138,7 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 
 	text := strings.TrimSpace(m.Text)
 	if text == "?" && m.ReplyToMsgID != "" {
-		if r, ok := svc.reasons[m.ChatID+"/"+m.ReplyToMsgID]; ok {
+		if r, ok := svc.reasons[msgKey(m.ChatID, m.ReplyToMsgID)]; ok {
 			svc.log.Info("explained a failure", "about_msg", m.ReplyToMsgID)
 			svc.send(ctx, m.ChatID, r)
 		}
@@ -173,27 +172,35 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 		}
 	}
 
-	in, err := svc.interpret(ctx, m, svc.context(m, active))
-	if err != nil {
-		svc.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
-		return
+	if in, ok := svc.interpret(ctx, m, svc.context(m, active)); ok {
+		svc.apply(ctx, m, in, active, nil)
 	}
-	svc.apply(ctx, m, in, active, nil)
 }
 
-func (svc *Service) interpret(ctx context.Context, m Message, c Context) (Interpretation, error) {
-	stopTyping := svc.typing(ctx, m.ChatID)
-	started := time.Now()
-	in, err := svc.llm.Interpret(ctx, c)
-	took := time.Since(started).Round(100 * time.Millisecond)
-	stopTyping()
+// interpret asks the model what m means, given c. If the model can't answer,
+// it tells the sender and returns false.
+func (svc *Service) interpret(ctx context.Context, m Message, c Context) (in Interpretation, ok bool) {
+	took, err := svc.think(ctx, m.ChatID, func() (err error) {
+		in, err = svc.llm.Interpret(ctx, c)
+		return err
+	})
 	if err != nil {
 		svc.log.Error("llm failed", "took", took, "impact", "message not handled, sender saw 🤔", "err", err)
-		return in, err
+		svc.fail(ctx, m, "I couldn't reach the language model. Please send it again in a bit.")
+		return in, false
 	}
 	svc.log.Info("interpreted", "intent", in.Intent, "confident", in.Confident, "order_ref", in.OrderRef,
 		"lines", len(in.Lines), "ops", len(in.Ops), "prices", len(in.Prices), "took", took)
-	return in, nil
+	return in, true
+}
+
+// think runs a model call, showing "typing…" meanwhile, and says how long it took.
+func (svc *Service) think(ctx context.Context, chatID string, call func() error) (time.Duration, error) {
+	stopTyping := svc.typing(ctx, chatID)
+	defer stopTyping()
+	started := time.Now()
+	err := call()
+	return time.Since(started).Round(100 * time.Millisecond), err
 }
 
 func (svc *Service) save(o *Order) {
@@ -210,19 +217,15 @@ func (svc *Service) save(o *Order) {
 	o.ID = id
 }
 
-// typing shows "typing…" (if the platform supports it) until the returned func is called.
+// typing shows "typing…" until the returned func is called.
 func (svc *Service) typing(ctx context.Context, chatID string) (stop func()) {
-	t, ok := svc.msg.(Typer)
-	if !ok {
-		return func() {}
-	}
 	done := make(chan struct{})
 	log := svc.log // svc.log changes when the next event starts
 	go func() {
 		tick := time.NewTicker(4 * time.Second)
 		defer tick.Stop()
 		for {
-			if err := t.Typing(ctx, chatID); err != nil {
+			if err := svc.msg.Typing(ctx, chatID); err != nil {
 				log.Debug("typing indicator failed", "err", err)
 			}
 			select {
@@ -253,40 +256,27 @@ func (svc *Service) reason(m Message, why string) {
 	if len(svc.reasons) >= maxReasons {
 		clear(svc.reasons)
 	}
-	svc.reasons[m.ChatID+"/"+m.MsgID] = why
+	svc.reasons[msgKey(m.ChatID, m.MsgID)] = why
 }
 
-// fail reacts 🤔 and remembers why, for a "?" reply.
+// msgKey identifies a message across chats.
+func msgKey(chatID, msgID string) string { return chatID + "/" + msgID }
+
 // failLoud is fail for problems people must see now: it also posts why.
 func (svc *Service) failLoud(ctx context.Context, m Message, why string) {
 	svc.fail(ctx, m, why)
 	svc.send(ctx, m.ChatID, why)
 }
 
+// fail reacts 🤔 and remembers why, for a "?" reply.
 func (svc *Service) fail(ctx context.Context, m Message, why string) {
 	svc.log.Warn("not applied", "why", why)
 	svc.reason(m, why)
 	svc.react(ctx, m.ChatID, m.MsgID, ReactHuh)
 }
 
-// closesLog is when o closes, for the log.
-func closesLog(o *Order, def time.Duration) any {
-	if o.ClosesAt.IsZero() {
-		return "default (" + def.String() + " after opening)"
-	}
-	return o.ClosesAt
-}
-
 // ref names an order in logs: its restaurant and stored id, e.g. "Costa#3".
 func (o *Order) ref() string { return fmt.Sprintf("%s#%d", o.Restaurant, o.ID) }
-
-func joinInts(ns []int) string {
-	s := make([]string, len(ns))
-	for i, n := range ns {
-		s[i] = fmt.Sprint(n)
-	}
-	return strings.Join(s, ", ")
-}
 
 // scope makes svc.log carry attrs (and the event kind) until the returned func
 // runs, so every line logged while handling one event can be grouped. It also

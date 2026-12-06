@@ -19,28 +19,28 @@ const choiceTTL = 2 * time.Hour
 // pendingChoice is a message waiting for its sender to pick an order.
 type pendingChoice struct {
 	msg     Message
-	kind    string // "message", "list" or "photo"
-	in      Interpretation
-	list    rawList
+	kind    string // what msg is, for the log
 	orders  []*Order
+	resume  func(ctx context.Context, o *Order) // handles msg for the order picked
 	created time.Time
 }
 
-// askWhichOrder posts the numbered list of candidate orders and remembers m.
-func (svc *Service) askWhichOrder(ctx context.Context, p *pendingChoice) {
-	p.created = svc.now()
+// askWhichOrder posts the numbered list of orders m could be for, and keeps
+// resume to handle m once its sender picks one.
+func (svc *Service) askWhichOrder(ctx context.Context, m Message, kind string, orders []*Order, resume func(context.Context, *Order)) {
+	p := &pendingChoice{msg: m, kind: kind, orders: orders, resume: resume, created: svc.now()}
 	id, err := svc.msg.SendText(ctx, p.msg.ChatID, choiceText(p, svc.loc, ""))
 	if err != nil {
 		svc.log.Error("send \"which order?\" failed", "impact", "message not applied, sender saw 🤔", "err", err)
 		svc.fail(ctx, p.msg, "Which order is this for? Send it as a reply to the order's first message.")
 		return
 	}
-	for k, old := range svc.pending { // forget old questions
+	for k, old := range svc.pending {
 		if svc.now().Sub(old.created) > choiceTTL {
 			delete(svc.pending, k)
 		}
 	}
-	svc.pending[p.msg.ChatID+"/"+id] = p
+	svc.pending[msgKey(p.msg.ChatID, id)] = p
 	svc.log.Info("asked which order", "kind", p.kind, "candidates", len(p.orders), "question_msg", id)
 }
 
@@ -61,10 +61,7 @@ func choiceText(p *pendingChoice, loc *time.Location, picked string) string {
 func orderState(o *Order, loc *time.Location) string {
 	switch o.Status {
 	case StatusOpen:
-		if !o.ClosesAt.IsZero() {
-			return "open, closes " + o.ClosesAt.In(loc).Format("15:04")
-		}
-		return "open"
+		return "open, closes " + o.ClosesAt.In(loc).Format("15:04")
 	case StatusClosed:
 		return "closed, waiting for prices"
 	case StatusSplit:
@@ -79,21 +76,21 @@ func (svc *Service) answerChoice(ctx context.Context, m Message) bool {
 	if m.ReplyToMsgID == "" {
 		return false
 	}
-	key := m.ChatID + "/" + m.ReplyToMsgID
+	key := msgKey(m.ChatID, m.ReplyToMsgID)
 	p, ok := svc.pending[key]
 	if !ok {
 		return false
 	}
 	if m.From.ID != p.msg.From.ID && !svc.dev {
 		svc.log.Debug("\"which order?\" answered by someone else, ignored", "from", m.From.ID)
-		return true // only the person who sent the message picks; ignore others
+		return true
 	}
 	o := pickOrder(strings.TrimSpace(m.Text), p.orders)
 	if o == nil {
 		svc.fail(ctx, m, fmt.Sprintf("Reply with a number from 1 to %d.", len(p.orders)))
 		return true
 	}
-	if o.Status == StatusCancelled || !svc.has(o) {
+	if !isActive(o) || !svc.has(o) {
 		svc.fail(ctx, m, "That order isn't open any more.")
 		return true
 	}
@@ -103,14 +100,7 @@ func (svc *Service) answerChoice(ctx context.Context, m Message) bool {
 	}
 	svc.log.Info("order chosen", "order", o.ref(), "kind", p.kind, "original_msg", p.msg.MsgID)
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
-	switch p.kind {
-	case "list":
-		svc.handleList(ctx, p.msg, p.list, o)
-	case "photo":
-		svc.handleImage(ctx, p.msg, o)
-	default:
-		svc.apply(ctx, p.msg, p.in, svc.active(p.msg.ChatID), o)
-	}
+	p.resume(ctx, o)
 	return true
 }
 

@@ -3,9 +3,16 @@ package api
 import (
 	"context"
 	"regexp"
+	"strings"
 )
 
 var impersonation = regexp.MustCompile(`(?is)^\s*as\s+([^:\n]{1,40}):\s*(.*)$`)
+
+// devAccount starts the account ids of people played with "as <name>:".
+// They aren't real accounts, so nobody is mentioned for them.
+const devAccount = "dev:"
+
+func isDevAccount(id string) bool { return strings.HasPrefix(id, devAccount) }
 
 // devCommand handles the testing commands of Config.DevImpersonate. "as ali:
 // <text>" rewrites m as if Ali sent <text>; "as ali: paid" / "unpaid" act like
@@ -15,7 +22,7 @@ var impersonation = regexp.MustCompile(`(?is)^\s*as\s+([^:\n]{1,40}):\s*(.*)$`)
 func (svc *Service) devCommand(ctx context.Context, m *Message) bool {
 	if p := impersonation.FindStringSubmatch(m.Text); p != nil {
 		name := clean(p[1])
-		m.From = Member{ID: "dev:" + norm(name), Name: name}
+		m.From = Member{ID: devAccount + norm(name), Name: name}
 		m.Text = p[2]
 		svc.log.Info("dev: acting as someone else", "as", m.From.ID)
 		if cmd := norm(m.Text); cmd == "paid" || cmd == "unpaid" {

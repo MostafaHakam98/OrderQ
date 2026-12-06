@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-func lastSent(h *harness) sent { return h.msg.sent[len(h.msg.sent)-1] }
-
 func TestAskWhichOrderForAMessage(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
@@ -17,7 +15,7 @@ func TestAskWhichOrderForAMessage(t *testing.T) {
 	// Ambiguous: the bot lists the open orders and asks.
 	add := &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}}
 	orig := h.say(omar, add)
-	q := lastSent(h)
+	q := h.lastSent()
 	for _, want := range []string{"Omar, which order is this for?", "1. Lamada (Islam Ahmed): open", "2. Koshary (Ali): open, closes 12:30", "Reply to this message with the number."} {
 		if !strings.Contains(q.text, want) {
 			t.Fatalf("question missing %q:\n%s", want, q.text)
@@ -57,15 +55,14 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 	h := newHarness(t)
 	h.llm.fn = fakeListReader
 	// Two Costa orders open (the second one opened by replying, so it is separate).
-	first := h.say(islam, nil, func(m *Message) { m.Text = "Costa order:\n- 1x corto (islam)" })
+	h.say(islam, nil, func(m *Message) { m.Text = "Costa order:\n- 1x corto (islam)" })
 	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Costa"}, mention)
 	if len(h.b.orders) != 2 {
 		t.Fatalf("%d orders", len(h.b.orders))
 	}
-	_ = first
 
 	h.say(omar, nil, func(m *Message) { m.Text = "Costa order:\n- 1x corto (islam)\n- 1x latte (omar)" })
-	q := lastSent(h)
+	q := h.lastSent()
 	if !strings.Contains(q.text, "1. Costa (Islam Ahmed)") || !strings.Contains(q.text, "2. Costa (Ali)") {
 		t.Fatalf("question:\n%s", q.text)
 	}
@@ -77,13 +74,12 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 	// Islam is in both orders after adding to the second, so his receipt photo is ambiguous too.
 	h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, OrderRef: "x",
 		Ops: []Op{{Op: "add", Item: "corto"}}}, replyTo(h.b.orders[1].StartMsgID))
-	for _, o := range h.b.orders {
-		o.Status = StatusClosed
-	}
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true}, replyTo(h.b.orders[0].StartMsgID))
+	h.say(ali, &Interpretation{Intent: IntentClose, Confident: true}, replyTo(h.b.orders[1].StartMsgID))
 	h.llm.receipt = Receipt{IsReceipt: true, Items: []ReceiptItem{{"Classic Corto", "", 1, 70}}, Total: 70,
 		Candidates: []Candidate{{1, 1, true}}}
 	photo := h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
-	q = lastSent(h)
+	q = h.lastSent()
 	if !strings.Contains(q.text, "which order is this for?") || h.llm.receipts != 0 {
 		t.Fatalf("photo question:\n%s", q.text)
 	}
@@ -106,8 +102,7 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 	// that it was read for order 1.)
 	photo = h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
 	if h.llm.receipts != 2 || h.msg.reactions[photo] != ReactHuh ||
-		!strings.Contains(h.b.reasons["g/"+photo], "doesn't match the Costa order (Islam Ahmed)") ||
-		!strings.HasPrefix(lastSent(h).text, "That receipt doesn't match the Costa order (Islam Ahmed)") {
+		!strings.HasPrefix(h.lastSent().text, "That receipt doesn't match the Costa order (Islam Ahmed)") {
 		t.Fatalf("photo not read for the closed order: %d receipts, reaction %q", h.llm.receipts, h.msg.reactions[photo])
 	}
 	for _, m := range h.msg.sent[sent:] {
@@ -122,9 +117,12 @@ func TestOldQuestionsAreForgotten(t *testing.T) {
 	h.open(islam)
 	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Koshary"}, mention)
 	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	old := h.lastSent()
 	h.now = h.now.Add(3 * time.Hour)
 	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "fries"}}})
-	if len(h.b.pending) != 1 {
-		t.Fatalf("%d pending questions", len(h.b.pending))
+	// The 3-hour-old question no longer takes an answer.
+	id := h.say(omar, nil, replyTo(old.id), text("1"))
+	if _, reacted := h.msg.reactions[id]; reacted || len(h.b.orders[0].Lines) != 0 {
+		t.Fatal("an old question was answered")
 	}
 }

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,19 +17,28 @@ var costaLists = []string{
 	costa5,
 }
 
-// fakeListReader acts like the LLM reading list lines: "2x item (names)".
+// fakeListReader acts like the LLM reading list lines: "2x item (names)",
+// where a name may carry its count ("Aloush 2"). It shares no code with the
+// bot's own list parser, so it can't hide a mistake there.
 func fakeListReader(c Context) Interpretation {
+	line := regexp.MustCompile(`^[-•\s\x{2060}]*(?:(\d+)\s*[x×]\s*)?(.*?)[\s.]*(?:\(([^()]*)\))?[\s.]*$`)
 	in := Interpretation{Intent: IntentOrderList, Confident: true}
-	lines := strings.Split(c.Message, "\n")
-	for _, raw := range lines[1:] {
-		if strings.TrimSpace(raw) == "" {
+	for _, raw := range strings.Split(c.Message, "\n")[1:] {
+		m := line.FindStringSubmatch(strings.TrimSpace(raw))
+		if m == nil || m[2] == "" {
 			continue
 		}
-		qty, rest := splitLine(raw)
-		l := ItemLine{Qty: qty, Item: strings.TrimRight(rest, ". ")}
-		if m := namesRe.FindStringSubmatch(rest); m != nil {
-			if names, ok := parseNames(m[2]); ok && !strings.Contains(m[2], "milk") {
-				l.Item, l.Names = strings.TrimRight(m[1], ". "), names
+		l := ItemLine{Qty: 1, Item: m[2]}
+		if m[1] != "" {
+			l.Qty, _ = strconv.Atoi(m[1])
+		}
+		for _, n := range strings.Split(m[3], ",") {
+			if f := strings.Fields(n); len(f) > 0 {
+				nq := NameQty{Name: strings.Join(f, " ")}
+				if q, err := strconv.Atoi(f[len(f)-1]); err == nil && len(f) > 1 {
+					nq = NameQty{Name: strings.Join(f[:len(f)-1], " "), Qty: q}
+				}
+				l.Names = append(l.Names, nq)
 			}
 		}
 		in.Lines = append(in.Lines, l)
@@ -83,7 +94,7 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 	for i, l := range costaLists {
 		id := post("as " + posters[i] + ": " + l)
 		if r := h.msg.reactions[id]; r != ReactOK {
-			t.Fatalf("list %d: reaction %q (%s)", i+1, r, h.b.reasons["g/"+id])
+			t.Fatalf("list %d: reaction %q (%s)", i+1, r, h.why(id))
 		}
 	}
 	if len(h.b.orders) != 1 {
@@ -123,7 +134,7 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 	h.llm.receipt = costaReceipt()
 	id := h.say(me, nil, func(m *Message) { m.Text = "as yasmina: here's the receipt"; m.ImageID = "jpeg" })
 	if r := h.msg.reactions[id]; r != ReactOK {
-		t.Fatalf("receipt: %q %s", r, h.b.reasons["g/"+id])
+		t.Fatalf("receipt: %q %s", r, h.why(id))
 	}
 	if o.Status != StatusSplit || o.Total != 113198 || o.Delivery != 3599 {
 		t.Fatalf("status %s total %d delivery %d", o.Status, o.Total, o.Delivery)
@@ -136,13 +147,12 @@ func TestCostaFlowLearnsFromReceipt(t *testing.T) {
 		t.Fatalf("%d shares adding up to %d", len(o.Shares), sum)
 	}
 	split := h.msg.sent[len(h.msg.sent)-1].text
-	t.Log("\n" + split)
 	if !strings.Contains(split, "flat white coconut milk (menna) was charged as Cappuccino (Medio, Coconut Milk, Regular)") {
 		t.Fatalf("substitution not noted:\n%s", split)
 	}
 
 	// Learned: official names and phrases, but not the flat white.
-	aliases, _ := h.st.Aliases("Costa")
+	aliases := h.b.menu("Costa").aliases
 	if aliases["cappuccino m"] != "Cappuccino (Medio, Full Cream Milk, Regular)" ||
 		aliases["corto"] != "Classic Corto (Full Cream Milk, Regular)" ||
 		aliases["cappuccino massimo skimmed"] != "Cappuccino (Massimo, Skimmed Milk, Regular)" {
@@ -187,10 +197,10 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed {
 		t.Fatal("mismatched receipt was applied")
 	}
-	if !strings.Contains(h.b.reasons["g/"+id], "isn't in the order") {
-		t.Fatalf("reason: %s", h.b.reasons["g/"+id])
+	if why := h.why(id); !strings.Contains(why, "isn't in the order") {
+		t.Fatalf("reason: %s", why)
 	}
-	if aliases, _ := h.st.Aliases("Costa"); len(aliases) != 0 {
+	if aliases := h.b.menu("Costa").aliases; len(aliases) != 0 {
 		t.Fatalf("learned from a mismatch: %v", aliases)
 	}
 

@@ -1,7 +1,7 @@
 // Package openai implements api.Model with any OpenAI-compatible chat
 // completions server: a self-hosted model behind vLLM, llama.cpp, Ollama or
-// LM Studio, or a hosted API. It asks the same thing as the Gemini adapter
-// (same prompts, same response schemas), so models can be compared.
+// LM Studio. It asks the same thing as the Gemini adapter
+// (model/llm), so models can be compared.
 //
 // Many self-hosted servers (and proxies in front of them) ignore
 // response_format, so the JSON Schema is written into the system prompt and
@@ -17,18 +17,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"orderbot/api"
-	"orderbot/model/gemini"
+	"orderbot/model/llm"
 )
-
-// DefaultRetries is used by New: 1 try + 3 retries = 4 attempts.
-const DefaultRetries = 3
 
 // Client calls POST {BaseURL}/chat/completions.
 type Client struct {
@@ -40,18 +36,14 @@ type Client struct {
 	// message take many seconds.
 	Thinking bool
 	HTTP     *http.Client
-	// Retries is how many times a call is retried when the server is busy
-	// (429, 5xx) or can't be reached. Backoff is the wait before each retry.
-	Retries int
-	Backoff []time.Duration
-	Log     *slog.Logger
+	// Retry retries when the server is busy (429, 5xx) or can't be reached.
+	llm.Retry
 }
 
 // New returns a client for an OpenAI-compatible server.
 func New(baseURL, model, key string) *Client {
 	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), Model: model, Key: key,
-		HTTP: &http.Client{Timeout: 3 * time.Minute}, Retries: DefaultRetries,
-		Backoff: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}, Log: slog.Default()}
+		HTTP: &http.Client{Timeout: 3 * time.Minute}, Retry: llm.DefaultRetry()}
 }
 
 // Interpret reads one chat message.
@@ -61,7 +53,7 @@ func (c *Client) Interpret(ctx context.Context, x api.Context) (api.Interpretati
 	if err != nil {
 		return out, err
 	}
-	err = c.generate(ctx, system(gemini.InterpretPrompt(), gemini.InterpretSchema()), []part{{Type: "text", Text: string(input)}}, &out)
+	err = c.generate(ctx, system(llm.InterpretPrompt, llm.InterpretSchema()), []part{{Type: "text", Text: string(input)}}, &out)
 	return out, err
 }
 
@@ -76,7 +68,7 @@ func (c *Client) ReadReceipt(ctx context.Context, x api.ReceiptContext, image []
 		{Type: "image_url", ImageURL: &imageURL{URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image)}},
 		{Type: "text", Text: string(input)},
 	}
-	err = c.generate(ctx, system(gemini.ReceiptPrompt(), gemini.ReceiptSchema()), parts, &out)
+	err = c.generate(ctx, system(llm.ReceiptPrompt, llm.ReceiptSchema()), parts, &out)
 	return out, err
 }
 
@@ -147,12 +139,7 @@ type response struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Error  any `json:"error"`
-	Detail any `json:"detail"`
 }
-
-// retryable marks errors worth another try: the server is busy or down.
-type retryable struct{ error }
 
 // generate asks for one JSON answer and decodes it into out. A reply that
 // isn't valid JSON of that shape is sent back once to be fixed.
@@ -194,29 +181,12 @@ func decode(text string, out any) error {
 }
 
 // complete sends msgs, retrying while the server is busy, and returns the reply text.
-func (c *Client) complete(ctx context.Context, msgs []message) (string, error) {
-	for attempt := 0; ; attempt++ {
-		text, err := c.completeOnce(ctx, msgs)
-		var r retryable
-		if err == nil || !errors.As(err, &r) || attempt >= c.Retries {
-			if r.error != nil {
-				return "", r.error
-			}
-			return text, err
-		}
-		wait := 5 * time.Second
-		if len(c.Backoff) > 0 {
-			wait = c.Backoff[min(attempt, len(c.Backoff)-1)]
-		}
-		if c.Log != nil {
-			c.Log.Warn("model busy, retrying", "attempt", fmt.Sprintf("%d/%d", attempt+2, c.Retries+1), "wait", wait, "err", r.error)
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(wait):
-		}
-	}
+func (c *Client) complete(ctx context.Context, msgs []message) (text string, err error) {
+	err = c.Do(ctx, func() error {
+		text, err = c.completeOnce(ctx, msgs)
+		return err
+	})
+	return text, err
 }
 
 func (c *Client) completeOnce(ctx context.Context, msgs []message) (string, error) {
@@ -235,18 +205,15 @@ func (c *Client) completeOnce(ctx context.Context, msgs []message) (string, erro
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", retryable{fmt.Errorf("model: %w", err)}
+		return "", llm.SendFailed(ctx, fmt.Errorf("model: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", retryable{fmt.Errorf("model: reading reply: %w", err)}
+		return "", llm.Busy{Err: fmt.Errorf("model: reading reply: %w", err)}
 	}
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return "", retryable{fmt.Errorf("model: %s: %s", resp.Status, snippet(raw))}
+	if llm.BusyStatus(resp.StatusCode) {
+		return "", llm.Busy{Err: fmt.Errorf("model: %s: %s", resp.Status, snippet(raw))}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("model: %s: %s", resp.Status, snippet(raw))

@@ -51,13 +51,13 @@ func runBaraka(t *testing.T, list string, c []Candidate) (*harness, *Order) {
 	me := Member{ID: "100", Name: "Abdallah"}
 	id := h.say(me, nil, func(m *Message) { m.Text = "as hakam: " + list })
 	if h.msg.reactions[id] != ReactOK {
-		t.Fatalf("list: %q %s", h.msg.reactions[id], h.b.reasons["g/"+id])
+		t.Fatalf("list: %q %s", h.msg.reactions[id], h.why(id))
 	}
 	h.say(me, &Interpretation{Intent: IntentClose, Confident: true}, func(m *Message) { m.Text = "as hakam: khalas ordering" })
 	h.llm.receipt = barakaReceipt(c)
 	id = h.say(me, nil, func(m *Message) { m.Text = "as aloush: receipt"; m.ImageID = "jpeg" })
 	if h.msg.reactions[id] != ReactOK {
-		t.Fatalf("receipt: %q %s", h.msg.reactions[id], h.b.reasons["g/"+id])
+		t.Fatalf("receipt: %q %s", h.msg.reactions[id], h.why(id))
 	}
 	return h, h.b.orders[0]
 }
@@ -92,7 +92,7 @@ func TestBarakaMatchesReceipt(t *testing.T) {
 	if len(o.Notes) != 0 {
 		t.Fatalf("unexpected notes: %v", o.Notes)
 	}
-	aliases, _ := h.st.Aliases("Baraka")
+	aliases := h.b.menu("Baraka").aliases
 	if aliases["3 strips spicy"] != "وجبه استربس 3قطع حار" || aliases["wagbet baraka 3adi white meat"] != "وجبه البركه (نصف فرخة صدور)" {
 		t.Fatalf("aliases: %v", aliases)
 	}
@@ -114,11 +114,10 @@ func TestBarakaOriginalMessageDiffersFromReceipt(t *testing.T) {
 	})
 	checkBarakaSplit(t, o) // same prices, so the same split
 	split := h.msg.sent[len(h.msg.sent)-1].text
-	t.Log("\n" + split)
 	if len(o.Notes) != 2 || !strings.Contains(split, "Not as ordered") {
 		t.Fatalf("notes: %v", o.Notes)
 	}
-	aliases, _ := h.st.Aliases("Baraka")
+	aliases := h.b.menu("Baraka").aliases
 	if _, ok := aliases["3 strips"]; ok {
 		t.Fatalf("learned from a line that wasn't as ordered: %v", aliases)
 	}

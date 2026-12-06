@@ -28,7 +28,7 @@ type Client struct {
 	base  string
 	http  *http.Client
 	log   *slog.Logger
-	me    User
+	me    user
 }
 
 // New returns a client for the given bot token.
@@ -39,8 +39,7 @@ func New(token string, log *slog.Logger) *Client {
 	return &Client{token: token, base: "https://api.telegram.org", http: &http.Client{Timeout: 70 * time.Second}, log: log}
 }
 
-// User is a Telegram user.
-type User struct {
+type user struct {
 	ID        int64  `json:"id"`
 	IsBot     bool   `json:"is_bot"`
 	FirstName string `json:"first_name"`
@@ -55,7 +54,7 @@ type chat struct {
 
 type message struct {
 	MessageID       int64       `json:"message_id"`
-	From            *User       `json:"from"`
+	From            *user       `json:"from"`
 	Chat            chat        `json:"chat"`
 	Text            string      `json:"text"`
 	Caption         string      `json:"caption"`
@@ -70,7 +69,7 @@ type message struct {
 // (people without a username); plain @username mentions are only in the text.
 type entity struct {
 	Type string `json:"type"`
-	User *User  `json:"user"`
+	User *user  `json:"user"`
 }
 
 type photoSize struct {
@@ -90,7 +89,7 @@ type reactionType struct {
 type reactionUpdate struct {
 	Chat        chat           `json:"chat"`
 	MessageID   int64          `json:"message_id"`
-	User        *User          `json:"user"`
+	User        *user          `json:"user"`
 	OldReaction []reactionType `json:"old_reaction"`
 	NewReaction []reactionType `json:"new_reaction"`
 }
@@ -141,17 +140,10 @@ func (c *Client) call(ctx context.Context, method string, params, out any) error
 
 // Connect checks the token and returns the bot's username (used to detect mentions).
 func (c *Client) Connect(ctx context.Context) (string, error) {
-	me, err := c.Me(ctx)
-	return me.Username, err
-}
-
-// Me fetches the bot's own account (its username is used to detect mentions).
-func (c *Client) Me(ctx context.Context) (User, error) {
 	err := c.call(ctx, "getMe", struct{}{}, &c.me)
-	return c.me, err
+	return c.me.Username, err
 }
 
-// SendText sends a plain-text message.
 func (c *Client) SendText(ctx context.Context, chatID, text string) (string, error) {
 	var m message
 	err := c.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": text}, &m)
@@ -161,7 +153,6 @@ func (c *Client) SendText(ctx context.Context, chatID, text string) (string, err
 	return strconv.FormatInt(m.MessageID, 10), nil
 }
 
-// EditText replaces the text of one of the bot's messages.
 func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error {
 	err := c.call(ctx, "editMessageText", map[string]any{"chat_id": chatID, "message_id": msgID, "text": text}, nil)
 	if err != nil && strings.Contains(err.Error(), "message is not modified") {
@@ -185,7 +176,6 @@ func (c *Client) SendMentions(ctx context.Context, chatID, text string, _ []stri
 	return c.SendText(ctx, chatID, text)
 }
 
-// React sets the bot's reaction on a message.
 func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 	return c.call(ctx, "setMessageReaction", map[string]any{"chat_id": chatID, "message_id": msgID,
 		"reaction": []reactionType{{Type: "emoji", Emoji: emoji}}}, nil)
@@ -308,6 +298,6 @@ func emojis(rs []reactionType) map[string]bool {
 	return out
 }
 
-func member(u *User) api.Member {
+func member(u *user) api.Member {
 	return api.Member{ID: strconv.FormatInt(u.ID, 10), Name: strings.TrimSpace(u.FirstName + " " + u.LastName), Username: u.Username}
 }

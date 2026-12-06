@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"regexp"
-	"strings"
 )
 
 // A payment link is an InstaPay link (https://ipn.eg/S/<handle>/instapay/<code>)
@@ -12,9 +11,6 @@ import (
 // it wherever that person is owed money: the split, payment reminders and
 // Instapay reminders. Only these links are kept: not @instapay addresses,
 // wallet numbers or other text.
-
-// ReactSaved is the reaction on a message whose payment link the bot saved.
-const ReactSaved = "💳"
 
 var (
 	payLinkRe    = regexp.MustCompile(`(?i)(?:https?://)?ipn\.eg/S/([A-Za-z0-9._-]+)/instapay/([A-Za-z0-9]+)`)
@@ -70,48 +66,29 @@ func (svc *Service) handlePayLink(ctx context.Context, m Message) bool {
 	return true
 }
 
-// payLink is account id's payment link in a chat, or "".
-func (svc *Service) payLink(chatID, accountID string) string {
-	if accountID == "" {
-		return ""
-	}
+// payLinks is account id -> payment link in a chat. On a store error it
+// logs and returns none.
+func (svc *Service) payLinks(chatID string) map[string]string {
 	links, err := svc.st.PayLinks(chatID)
 	if err != nil {
 		svc.log.Error("store: load payment links failed", "impact", "messages show no payment link", "err", err)
+		return map[string]string{}
 	}
-	return links[accountID]
+	return links
 }
 
 // splitText is the split message of o, with its initiator's payment link.
 func (svc *Service) splitText(o *Order) string {
-	return splitText(o, svc.payLink(o.ChatID, o.InitiatorID))
+	return splitText(o, svc.payLinks(o.ChatID)[o.InitiatorID])
 }
 
 // refreshSplits re-edits the split messages, still collecting payments, of
 // orders accountID started in a chat, so they show the link just saved.
 func (svc *Service) refreshSplits(ctx context.Context, chatID, accountID string) {
-	for _, o := range svc.orders {
-		if o.ChatID != chatID || o.InitiatorID != accountID || o.Status != StatusSplit || !owes(o) {
+	for _, o := range svc.ordersIn(chatID, owes) {
+		if o.InitiatorID != accountID {
 			continue
 		}
-		if err := svc.msg.EditText(ctx, o.ChatID, o.SplitMsgID, svc.splitText(o)); err != nil {
-			svc.log.Error("edit split failed", "order", o.ref(), "impact", "split message has no payment link", "err", err)
-		}
+		svc.showSplit(ctx, o, "split message has no payment link")
 	}
-}
-
-// payLinesText lists the payment links of whoever is owed money, once each:
-//
-//	Pay here:
-//	• Islam: https://ipn.eg/S/islam/instapay/abc123
-func payLinesText(names []string, links []string) string {
-	if len(names) == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	sb.WriteString("\nPay here:\n")
-	for i, n := range names {
-		sb.WriteString("• " + n + ": " + links[i] + "\n")
-	}
-	return sb.String()
 }

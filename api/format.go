@@ -10,14 +10,10 @@ func summaryText(o *Order, resolve resolver) string {
 	people := map[string]bool{}
 	for _, l := range o.Lines {
 		if len(l.Names) == 0 {
-			people["a:"+l.OwnerID] = true
+			people[personKey(l.OwnerID, l.OwnerName)] = true
 		}
 		for _, n := range l.Names {
-			if id := resolve(n.Name); id != "" {
-				people["a:"+id] = true
-			} else {
-				people["n:"+norm(n.Name)] = true
-			}
+			people[personKey(resolve(n.Name), n.Name)] = true
 		}
 	}
 	fmt.Fprintf(&sb, "%s order closed (%d people)\n", o.Restaurant, len(people))
@@ -67,60 +63,47 @@ func splitText(o *Order, payLink string) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-// reminderText lists, per person who owes, everything they owe and to whom:
+// reminderText is the payment reminder of one order: who still owes on it
+// and how much, then who to transfer the money to (its initiator, payee) and
+// their payment link when saved:
 //
-//	@ouf:
-//	• 50.00 to @aloush (Lamada)
-//	• 60.00 to @youssef (Costa)
+//	Payment reminder: Lamada
+//	• @ouf: 50.00
+//	• Marven Fawzy: 50.00
 //
-// (one debt per line, so it reads well on a phone)
-// so one 👍 confirms all of it. payee names who each order's money goes to
-// (its initiator); debtor names a person who owes (a mention when possible).
-// Shares of the same account are listed together. It returns the unpaid
-// shares it listed.
-// payLink is the payment link of whoever an order's money goes to, or "".
-func reminderText(orders []*Order, payee func(*Order) string, debtor func(*Share) string, payLink func(*Order) string) (string, []*Share) {
-	var payees, links []string
-	seenPayee := map[string]bool{}
-	var keys []string
-	lines := map[string][]string{}
+//	Transfer to @aloush
+//	Pay here: https://ipn.eg/S/aloush/instapay/abc123
+//	React 👍 here after you pay.
+//
+// A person with several unpaid shares of the order (their own, and a written
+// name linked to them later) gets one line with the sum. debtor names a
+// person who owes (a mention when possible). It returns the unpaid shares it
+// listed.
+func reminderText(o *Order, payee string, debtor func(*Share) string, payLink string) (string, []*Share) {
+	owed := map[string]int64{}
 	who := map[string]string{}
+	var keys []string
 	var listed []*Share
-	for _, o := range orders {
-		for _, s := range o.Shares {
-			if s.Paid {
-				continue
-			}
-			k := s.Key
-			if s.AccountID != "" {
-				k = "a:" + s.AccountID
-			}
-			if _, ok := lines[k]; !ok {
-				keys = append(keys, k)
-				who[k] = debtor(s)
-			}
-			lines[k] = append(lines[k], fmt.Sprintf("%s to %s (%s)", egp(s.Amount), payee(o), o.Restaurant))
-			listed = append(listed, s)
-			if l := payLink(o); l != "" && !seenPayee[o.InitiatorID] {
-				seenPayee[o.InitiatorID] = true
-				payees, links = append(payees, payee(o)), append(links, l)
-			}
+	for _, s := range o.Shares {
+		if s.Paid {
+			continue
 		}
+		if _, ok := owed[s.Key]; !ok {
+			keys = append(keys, s.Key)
+			who[s.Key] = debtor(s)
+		}
+		owed[s.Key] += s.Amount
+		listed = append(listed, s)
 	}
 	var sb strings.Builder
-	sb.WriteString("Payment reminder\n")
+	fmt.Fprintf(&sb, "Payment reminder: %s\n", o.Restaurant)
 	for _, k := range keys {
-		fmt.Fprintf(&sb, "\n%s:\n• %s\n", who[k], strings.Join(lines[k], "\n• "))
+		fmt.Fprintf(&sb, "• %s: %s\n", who[k], egp(owed[k]))
 	}
-	sb.WriteString(payLinesText(payees, links))
-	sb.WriteString("\nReact 👍 here after you pay: it marks everything under your name as paid.")
+	fmt.Fprintf(&sb, "\nTransfer to %s\n", payee)
+	if payLink != "" {
+		fmt.Fprintf(&sb, "Pay here: %s\n", payLink)
+	}
+	sb.WriteString("React 👍 here after you pay.")
 	return sb.String(), listed
-}
-
-// shareName is a share's @username when known, else its written name.
-func shareName(s *Share) string {
-	if s.Username != "" {
-		return "@" + s.Username
-	}
-	return s.Name
 }

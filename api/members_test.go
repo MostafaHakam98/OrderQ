@@ -46,8 +46,6 @@ func (h *harness) splitOrder(lines ...ItemLine) *Order {
 	return o
 }
 
-func (h *harness) lastSent() sent { return h.msg.sent[len(h.msg.sent)-1] }
-
 // The bot loads the group's members on its first message there, so written
 // names match people who never spoke, and the payment reminder mentions
 // everyone it can; names it can't match stay as written.
@@ -66,23 +64,14 @@ func TestReminderMentionsGroupMembers(t *testing.T) {
 
 	h.b.remindChat(context.Background(), "g")
 	rem := h.lastSent()
-	t.Log("\n" + rem.text)
 	if !strings.HasPrefix(rem.text, "Payment reminder") ||
-		!strings.Contains(rem.text, "@201000000002:\n• 100.00 to Abdallah Aloush (Costa)") ||
-		!strings.Contains(rem.text, "karim:\n• 100.00") || strings.Contains(rem.text, "aloush:") {
+		rem.text != "Payment reminder: Costa\n• @201000000002: 100.00\n• karim: 100.00\n\nTransfer to Abdallah Aloush\nReact 👍 here after you pay." {
 		t.Fatalf("reminder:\n%s", rem.text)
 	}
 	if !slices.Equal(rc.ids, []string{sara.ID}) || rc.all {
 		t.Fatalf("mentioned %v (all %v), want only sara", rc.ids, rc.all)
 	}
 
-	// sara's 👍 on the reminder marks her paid.
-	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: rem.id, From: sara, Emoji: ReactOK, Added: true})
-	for _, s := range h.b.orders[0].Shares {
-		if s.Name == "sara" && !s.Paid {
-			t.Fatal("sara's 👍 on the reminder didn't mark her paid")
-		}
-	}
 }
 
 // A name written in a share that matched nobody at split time is linked when
@@ -97,7 +86,7 @@ func TestReminderLinksLaterNames(t *testing.T) {
 	}
 	h.say(sara, nil, text("hi")) // sara speaks: now known
 	h.b.remindChat(context.Background(), "g")
-	if !strings.Contains(h.lastSent().text, "@201000000002:\n") || !slices.Equal(mn.ids, []string{sara.ID}) {
+	if !strings.Contains(h.lastSent().text, "• @201000000002: 100.00\n") || !slices.Equal(mn.ids, []string{sara.ID}) {
 		t.Fatalf("reminder %q, ids %v", h.lastSent().text, mn.ids)
 	}
 }
@@ -114,7 +103,7 @@ func TestOthersLastNameDoesNotMatch(t *testing.T) {
 		t.Fatal("aloush wrote nabil and it matched sara by her last name")
 	}
 	h.b.remindChat(context.Background(), "g")
-	if !strings.Contains(h.lastSent().text, "nabil:\n") || len(mn.ids) != 0 {
+	if !strings.Contains(h.lastSent().text, "• nabil: 100.00\n") || len(mn.ids) != 0 {
 		t.Fatalf("reminder %q, ids %v", h.lastSent().text, mn.ids)
 	}
 	if links, _ := h.st.NameLinks("g"); len(links) != 0 {
@@ -129,7 +118,7 @@ func TestReminderWithoutMentions(t *testing.T) {
 	h.say(islam, nil, text("hi"))
 	h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("islam")}, ItemLine{Item: "tea", Qty: 1, Names: names("karim")})
 	h.b.remindChat(context.Background(), "g")
-	if rem := h.lastSent().text; !strings.Contains(rem, "@islam_a:\n") || !strings.Contains(rem, "karim:\n") {
+	if rem := h.lastSent().text; !strings.Contains(rem, "• @islam_a: 100.00\n") || !strings.Contains(rem, "• karim: 100.00\n") {
 		t.Fatalf("reminder:\n%s", rem)
 	}
 }
@@ -163,5 +152,26 @@ func TestOwnNameAmbiguous(t *testing.T) {
 	h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("aloush")})
 	if links, _ := h.st.NameLinks("g"); links["aloush"] != "" {
 		t.Fatalf("ambiguous name linked: %v", links)
+	}
+}
+
+// A written name linked to someone after the split gives them two shares of
+// that order: the reminder shows one line with what they owe on it, and
+// their 👍 pays both.
+func TestTwoSharesOfOnePerson(t *testing.T) {
+	h := newHarness(t)
+	h.b.msg = &mentioner{fakeMessenger: h.msg}
+	h.say(sara, nil, text("hi"))
+	o := h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("sara")}, ItemLine{Item: "tea", Qty: 1, Names: names("soso")})
+	h.say(sara, &Interpretation{Intent: IntentIdentity, Confident: true, Identity: "soso"}, mention)
+
+	h.b.remindChat(context.Background(), "g")
+	rem := h.lastSent()
+	if !strings.Contains(rem.text, "• @201000000002: 200.00\n\nTransfer to Abdallah Aloush\n") || strings.Contains(rem.text, "soso") {
+		t.Fatalf("reminder:\n%s", rem.text)
+	}
+	h.react(sara, rem.id, ReactOK)
+	if split := h.msg.edits[o.SplitMsgID]; !strings.Contains(split, "✓ sara: 100.00 (paid)") || !strings.Contains(split, "✓ soso: 100.00 (paid)") {
+		t.Fatalf("split:\n%s", split)
 	}
 }

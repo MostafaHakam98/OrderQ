@@ -594,61 +594,59 @@ Instapay one).
 remind
 ```
 
-Expect a payment reminder with one block per person, everything they owe and to whom
-(the date is today's):
+Expect one payment reminder per order that someone still owes on, oldest first: who
+owes on it and how much, then who to transfer the money to and their link, if saved:
 
 ```
-Payment reminder
+Payment reminder: Costa
+• Ouf: 122.73
+• heba: 122.73
+• jumana: 112.45
+• yasmina: 263.59
+• peter: 76.46
+• nada: 155.64
 
-Ouf:
-• 122.73 to hakam (Costa)
+Transfer to hakam
+Pay here: https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
+React 👍 here after you pay.
+```
 
-heba:
-• 122.73 to hakam (Costa)
+```
+Payment reminder: Lamada
+• amged: 187.18
+• yasmina: 111.82
+• david: 284.08
+• Omar: 111.82
 
-jumana:
-• 112.45 to hakam (Costa)
-• 100.34 to ouf (Costa)
+Transfer to islam
+Pay here: https://ipn.eg/S/islam.lamada/instapay/Lm4d4X
+React 👍 here after you pay.
+```
 
-yasmina:
-• 263.59 to hakam (Costa)
-• 111.82 to islam (Lamada)
+```
+Payment reminder: Baraka
+• Aloush: 1050.33
 
-peter:
-• 76.46 to hakam (Costa)
-• 74.99 to ouf (Costa)
+Transfer to hakam
+Pay here: https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
+React 👍 here after you pay.
+```
 
-nada:
-• 155.64 to hakam (Costa)
-• 74.98 to ouf (Costa)
+```
+Payment reminder: Costa
+• jumana: 100.34
+• peter: 74.99
+• nada: 74.98
+• @<you>: 19.21
 
-amged:
-• 187.18 to islam (Lamada)
-
-david:
-• 284.08 to islam (Lamada)
-
-Omar:
-• 111.82 to islam (Lamada)
-
-Aloush:
-• 1050.33 to hakam (Baraka)
-
-@<you>:
-• 19.21 to ouf (Costa)
-
-Pay here:
-• hakam: https://ipn.eg/S/youssef.ouf99/instapay/7kwau3
-• islam: https://ipn.eg/S/islam.lamada/instapay/Lm4d4X
-
-React 👍 here after you pay: it marks everything under your name as paid.
+Transfer to ouf
+React 👍 here after you pay.
 ```
 
 Nobody who paid is listed (menna, marven, Yasser), and neither is anyone who started an
 order (Hakam, islam, ouf) for their own share. `@<you>` is a real mention: it shows as
 your name and notifies only you. The `as …:` people aren't real accounts, so they are
-listed by name. `Pay here` lists each person being paid who sent a link, once (ouf sent
-none). Then the Instapay reminder:
+listed by name. Ouf sent no link, so his reminder has no `Pay here`. Then the Instapay reminder:
 
 ```
 @all Instapay reminder: 50.00 EGP to @<you>.
@@ -662,7 +660,8 @@ notification, because the bot mentions all members behind the `@all`.
 **34. Someone else's 👍 doesn't count.** If anyone else is in the group, have them 👍 the
 Instapay reminder. Expect: nothing changes (`remind` still shows it).
 
-**35. You pay your Costa share from the reminder.** 👍 the **payment reminder**.
+**35. You pay your Costa share from the reminder.** 👍 the **payment reminder** of
+ouf's Costa order (the one transferring to ouf).
 
 Expect: the evening Costa split updates to `✓ <your name>: 19.21 (paid)`. Remove the 👍
 and it goes back to unpaid; add it again.
@@ -682,8 +681,8 @@ Expect: 👍. Then:
 remind
 ```
 
-Expect: the same payment reminder without your block, with only hakam under `Pay here`,
-and no Instapay reminder.
+Expect: the same payment reminders, except ouf's Costa one no longer lists you and
+Lamada's has no `Pay here` line, and no Instapay reminder.
 
 **38. (Optional) Instapay for someone else.** If a real friend is in the group, send (as
 yourself) `Instapay @<them> ya shbab`, mentioning them from the `@` list. `remind` shows

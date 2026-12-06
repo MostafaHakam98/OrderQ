@@ -3,7 +3,7 @@
 `docker compose logs -f orderbot` shows one line per event, in Cairo time:
 
 ```
-Dec 06 10:36:23 INFO  payment reminder sent  event=tick chat=1203…@g.us orders=3 unpaid=11 reminder_msg=3EB0BF23…
+Dec 06 10:36:23 INFO  payment reminder sent  event=tick chat=1203…@g.us order=Costa#4 unpaid=6 mentioned=4 reminder_msg=3EB0BF23…
 Dec 06 10:41:02 WARN  not applied            event=message chat=1203…@g.us msg=3A70… why="Which restaurant?"
 Dec 06 10:52:40 ERROR send split failed      event=message chat=… msg=… order=Costa#4 impact="split not posted" err="…"
 ```
@@ -41,7 +41,7 @@ To follow one message, filter by its `msg=`. To follow one order, filter by `ord
 | `WARN thumbs-up matched no share` | Someone reacted 👍 to pay, but the bot couldn't tell which share is theirs. Their payment wasn't recorded. |
 | `WARN llm misread list`, `WARN receipt doesn't match order`, `WARN cutoff not understood` | The model or the parser misunderstood input. |
 | `WARN not applied` with the same `why` many times | Users keep hitting the same wall. Could be a confusing rule or a bug. |
-| `WARN gemini busy, retrying` | Normal now and then. Constant retries mean Gemini is having an outage. |
+| `WARN model busy, retrying` | Normal now and then. Constant retries mean the model (Gemini) is having an outage. |
 | `WARN whatsapp disconnected` without `whatsapp connected` after it | The bot is offline. |
 | `ERROR whatsapp logged out` | The bot was unlinked. Delete the session and link it again. |
 

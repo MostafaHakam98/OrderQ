@@ -14,10 +14,17 @@ import (
 // This file reads order lists without the LLM. Anything it isn't sure about
 // is left for the LLM.
 
+// cutoffWords introduce a list's cutoff time; clock is the time itself.
+const (
+	cutoffWords = `(?:cut+\s*-?\s*off|by|till|until)`
+	clock       = `(\d{1,2})[:.](\d{2})`
+)
+
 var (
-	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                                                    // "Costa Order Cuttoff 9:20:"
-	headerRe2 = regexp.MustCompile(`(?i)^order\s+(?:from\s+)?(.+?)\s*(\b(?:cut+\s*-?\s*off|by|till|until)\b.*)?$`) // "Order Baraka:"
-	cutoffRe  = regexp.MustCompile(`(?i)(?:cut+\s*-?\s*off|by|till|until)\s*:?\s*(\d{1,2})[:.](\d{2})`)
+	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                                      // "Costa Order Cuttoff 9:20:"
+	headerRe2 = regexp.MustCompile(`(?i)^order\s+(?:from\s+)?(.+?)\s*(\b` + cutoffWords + `\b.*)?$`) // "Order Baraka:"
+	cutoffRe  = regexp.MustCompile(`(?i)` + cutoffWords + `\s*:?\s*` + clock)
+	clockRe   = regexp.MustCompile(clock)
 	qtyRe     = regexp.MustCompile(`(?i)^(\d{1,3})\s*[x×]\s*(.*)$`)
 	namesRe   = regexp.MustCompile(`^(.*?)\s*\(([^()]*)\)[\s.,;:]*$`)
 	nameQty   = regexp.MustCompile(`^(.*?)\s+(\d{1,3})$`)
@@ -56,10 +63,8 @@ func parseList(text string) (rawList, bool) {
 	if rl.Restaurant == "" || len(strings.Fields(rl.Restaurant)) > 4 {
 		return rl, false
 	}
-	if c := cutoffRe.FindStringSubmatch(m[2]); c != nil {
-		rl.Hour, _ = strconv.Atoi(c[1])
-		rl.Min, _ = strconv.Atoi(c[2])
-		rl.HasCutoff = rl.Hour < 24 && rl.Min < 60
+	if c := cutoffRe.FindString(m[2]); c != "" {
+		rl.Hour, rl.Min, rl.HasCutoff = parseClock(c)
 	}
 	itemish := 0
 	for _, l := range lines[1:] {
@@ -72,6 +77,17 @@ func parseList(text string) (rawList, bool) {
 	}
 	rl.Lines = lines[1:]
 	return rl, true
+}
+
+// parseClock reads the first time in s ("9:20", "by 14.00") as an hour and minute.
+func parseClock(s string) (hour, min int, ok bool) {
+	c := clockRe.FindStringSubmatch(s)
+	if c == nil {
+		return 0, 0, false
+	}
+	hour, _ = strconv.Atoi(c[1])
+	min, _ = strconv.Atoi(c[2])
+	return hour, min, hour < 24 && min < 60
 }
 
 // cutoffTime is the next time hour:min happens (trying both 12-hour halves),
@@ -176,21 +192,6 @@ func plainNames(names []NameQty) bool {
 		}
 	}
 	return true
-}
-
-// phraseKey makes item phrases comparable: lower case, punctuation as spaces.
-func phraseKey(s string) string {
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case unicode.Is(unicode.Cf, r):
-			return -1
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			return unicode.ToLower(r)
-		default:
-			return ' '
-		}
-	}, s)
-	return strings.Join(strings.Fields(s), " ")
 }
 
 var orderWords = map[string]bool{

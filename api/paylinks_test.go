@@ -51,8 +51,7 @@ func TestPayLinkSavedAndShown(t *testing.T) {
 
 	h.b.remindChat(context.Background(), "g")
 	rem := h.lastSent().text
-	t.Log("\n" + rem)
-	if !strings.Contains(rem, "Pay here:\n• Abdallah Aloush: "+link+"\n") {
+	if !strings.Contains(rem, "Transfer to Abdallah Aloush\nPay here: "+link+"\nReact 👍") {
 		t.Fatalf("reminder:\n%s", rem)
 	}
 
@@ -158,7 +157,6 @@ func TestDevFlowPayLinks(t *testing.T) {
 	islamLink := "https://ipn.eg/S/islam.lamada/instapay/Lm4d4X"
 	id = as("as islam: "+islamLink+"\n\nClick the link to send money to\nislam.lamada@instapay\nPowered by InstaPay", nil)
 	split := h.msg.edits[o.SplitMsgID]
-	t.Log("\n" + split)
 	if h.msg.reactions[id] != ReactSaved || !strings.Contains(split, "Lamada split: total 900.00 EGP (delivery/tip 25.00, split equally)\nPay islam here: "+islamLink+"\nReact 👍") {
 		t.Fatalf("21a: reaction %q, split:\n%s", h.msg.reactions[id], split)
 	}
@@ -174,8 +172,7 @@ func TestDevFlowPayLinks(t *testing.T) {
 			insta = s.text
 		}
 	}
-	t.Log("\n" + pay + "\n\n" + insta)
-	if !strings.Contains(pay, "\nPay here:\n• islam: "+islamLink+"\n\nReact 👍") || strings.Contains(pay, "hakam") {
+	if !strings.Contains(pay, "\nTransfer to islam\nPay here: "+islamLink+"\nReact 👍") || strings.Contains(pay, "hakam") {
 		t.Fatalf("33 payment reminder:\n%s", pay)
 	}
 	if !strings.HasPrefix(insta, "@all Instapay reminder: 50.00 EGP to @201000000100.") || !strings.HasSuffix(insta, "\nPay here: "+myLink) {

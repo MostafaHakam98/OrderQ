@@ -19,7 +19,7 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	}
 	if o == nil {
 		if len(candidates) > 1 {
-			svc.askWhichOrder(ctx, &pendingChoice{msg: m, kind: "photo", orders: candidates})
+			svc.askWhichOrder(ctx, m, "photo", candidates, func(ctx context.Context, o *Order) { svc.handleImage(ctx, m, o) })
 		} else {
 			svc.log.Debug("photo ignored: sender is in no active order")
 		}
@@ -29,11 +29,7 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		svc.log.Debug("photo ignored: order is empty", "order", o.ref())
 		return
 	}
-	fetch, ok := svc.msg.(ImageFetcher)
-	if !ok {
-		return
-	}
-	img, mime, err := fetch.FetchImage(ctx, m.ImageID)
+	img, mime, err := svc.msg.FetchImage(ctx, m.ImageID)
 	if err != nil {
 		svc.log.Error("fetch photo failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
 		svc.fail(ctx, m, "I couldn't download that photo.")
@@ -47,20 +43,22 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	}
 	rc.KnownItems = svc.menu(o.Restaurant).items
 
-	stopTyping := svc.typing(ctx, m.ChatID)
-	r, err := svc.llm.ReadReceipt(ctx, rc, img, mime)
-	stopTyping()
+	var r Receipt
+	took, err := svc.think(ctx, m.ChatID, func() (err error) {
+		r, err = svc.llm.ReadReceipt(ctx, rc, img, mime)
+		return err
+	})
 	if err != nil {
-		svc.log.Error("llm: read receipt failed", "order", o.ref(), "impact", "receipt not read, sender saw 🤔", "err", err)
+		svc.log.Error("llm: read receipt failed", "order", o.ref(), "took", took, "impact", "receipt not read, sender saw 🤔", "err", err)
 		svc.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
 		return
 	}
-	svc.log.Info("receipt read", "order", o.ref(), "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates))
+	svc.log.Info("receipt read", "order", o.ref(), "is_receipt", r.IsReceipt, "items", len(r.Items), "candidates", len(r.Candidates), "took", took)
 	if !r.IsReceipt {
 		return
 	}
 
-	prices, notes, aliases, err := matchReceipt(lines, r)
+	prices, notes, official, err := matchReceipt(lines, r)
 	if err != nil {
 		// Said out loud, not only as 🤔: the photo may be far up the chat, and
 		// people need to know the receipt wasn't used.
@@ -77,17 +75,17 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	o.Total = piasters(r.Total)
 	o.Delivery = 0
 	for _, f := range r.Fees {
-		if f.Kind == "delivery" || f.Kind == "tip" {
+		if f.Kind == FeeDelivery || f.Kind == FeeTip {
 			o.Delivery += piasters(f.Amount)
 		}
 	}
 	o.Notes = notes
-	if err := svc.postSplit(ctx, o, false); err != nil {
+	if err := svc.postSplit(ctx, o); err != nil {
 		svc.failLoud(ctx, m, fmt.Sprintf("I couldn't split the %s order (%s): %s.", o.Restaurant, o.InitiatorName, err.Error()))
 		return
 	}
-	svc.learnFromReceipt(o, lines, aliases)
-	svc.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "aliases_learned", len(aliases))
+	svc.learnFromReceipt(o, lines, official)
+	svc.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "items_learned", len(official))
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
 }
 
@@ -95,15 +93,11 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 // replied to, else the only one the sender started or ordered in.
 // If there are several, it returns them instead.
 func (svc *Service) receiptOrder(m Message) (*Order, []*Order) {
-	var candidates []*Order
-	for _, o := range svc.active(m.ChatID) { // open or closed: a split one only waits for payments
-		if m.ReplyToMsgID != "" && (o.StartMsgID == m.ReplyToMsgID || o.SummaryMsgID == m.ReplyToMsgID) {
-			return o, nil
-		}
-		if svc.inOrder(o, m.From.ID) {
-			candidates = append(candidates, o)
-		}
+	active := svc.active(m.ChatID) // open or closed: a split one only waits for payments
+	if o := byReply(m, active); o != nil {
+		return o, nil
 	}
+	candidates := filter(active, func(o *Order) bool { return svc.inOrder(o, m.From.ID) })
 	if len(candidates) == 1 {
 		return candidates[0], nil
 	}
@@ -126,8 +120,8 @@ func (svc *Service) inOrder(o *Order, id string) bool {
 // matchReceipt assigns receipt units to order units: every order unit to
 // exactly one receipt unit, every receipt unit used once. Same-item
 // candidates are used first; substitutions only for what is left. It returns
-// unit prices per order line, substitution notes, and the aliases that are
-// safe to learn (lines matched entirely to one same receipt item).
+// unit prices per order line, substitution notes, and the official name of
+// each line matched entirely to one same receipt item (safe to learn).
 func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[string]string, error) {
 	if len(r.Items) == 0 || r.Total <= 0 {
 		return nil, nil, nil, fmt.Errorf("I couldn't read the items and the total")
@@ -174,7 +168,7 @@ func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[str
 
 	prices := PriceMap{}
 	var notes []string
-	aliases := map[string]string{}
+	official := map[string]string{}
 	for i, c := range lines {
 		cost := new(big.Rat)
 		names := map[string]bool{}
@@ -199,10 +193,10 @@ func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[str
 		case !same:
 			notes = append(notes, fmt.Sprintf("%s (%s) was charged as %s", c.Item, strings.Join(c.who, "; "), strings.Join(list, " + ")))
 		case len(list) == 1:
-			aliases[c.key] = list[0]
+			official[c.key] = list[0]
 		}
 	}
-	return prices, notes, aliases, nil
+	return prices, notes, official, nil
 }
 
 // flow is a tiny max-flow (Edmonds–Karp) from order lines to receipt items.
@@ -298,40 +292,4 @@ func (f *flow) used(j int) int {
 		n += f.units(i, j)
 	}
 	return n
-}
-
-// learnFromReceipt stores official item names and the phrases people used for
-// them. Substitutions and lines matched to several different items teach nothing.
-func (svc *Service) learnFromReceipt(o *Order, lines []*combinedLine, aliases map[string]string) {
-	learned := map[string]string{}
-	var items []string
-	for _, c := range lines {
-		off, ok := aliases[c.key]
-		if !ok {
-			continue
-		}
-		items = append(items, off)
-		phrases := map[string]bool{phraseKey(c.Item): true}
-		for _, l := range c.lines {
-			if l.Original != "" {
-				phrases[phraseKey(l.Original)] = true
-			}
-		}
-		for p, it := range o.Phrases {
-			if norm(it) == c.key {
-				phrases[p] = true
-			}
-		}
-		for p := range phrases {
-			if p != "" && p != phraseKey(off) {
-				learned[p] = off
-			}
-		}
-	}
-	if len(items) == 0 {
-		return
-	}
-	if err := svc.st.Learn(o.Restaurant, items, learned); err != nil {
-		svc.log.Error("store: learn from receipt failed", "order", o.ref(), "impact", "official names not remembered", "err", err)
-	}
 }

@@ -29,7 +29,6 @@ func TestDevFlow(t *testing.T) {
 	}
 	as("as islam: close it, I'm ordering", &Interpretation{Intent: IntentClose, Confident: true})
 	summary := h.msg.sent[len(h.msg.sent)-1].text
-	t.Log("\n" + summary)
 	if !strings.Contains(summary, "(6 people)") || !strings.Contains(summary, "sauce gebna 2→1 (by david)") || !strings.Contains(summary, "10. 1x pepsi (yasmina)") {
 		t.Fatalf("summary:\n%s", summary)
 	}
@@ -41,7 +40,6 @@ func TestDevFlow(t *testing.T) {
 	if o.Status != StatusSplit {
 		t.Fatal("not split")
 	}
-	t.Log("\n" + h.msg.sent[len(h.msg.sent)-1].text)
 
 	want := map[string]int64{"amged": 18718, "islam": 20332, "yasmina": 11182, "marven": 25178, "david": 28408, "Omar": 11182}
 	for _, s := range o.Shares {
@@ -58,15 +56,14 @@ func TestDevFlow(t *testing.T) {
 		}
 	}
 	as("as islam: unpaid", nil)
-	if !strings.Contains(h.msg.edits[o.SplitMsgID]+h.msg.sent[len(h.msg.sent)-1].text, "✓ islam") {
-		t.Fatal("initiator marked unpaid")
+	if _, edited := h.msg.edits[o.SplitMsgID]; edited {
+		t.Fatalf("initiator's unpaid changed the split:\n%s", h.msg.edits[o.SplitMsgID])
 	}
 
 	as("as marven: paid", nil)
 	as("as amged: paid", nil)
 	as("as amged: unpaid", nil)
 	text := h.msg.edits[o.SplitMsgID]
-	t.Log("\n" + text)
 	if !strings.Contains(text, "✓ marven") || !strings.Contains(text, "✓ islam") || strings.Contains(text, "✓ amged") {
 		t.Fatalf("payments:\n%s", text)
 	}
@@ -76,8 +73,7 @@ func TestDevFlow(t *testing.T) {
 	next := h.b.nextReminder
 	as("as islam: remind", nil)
 	rem := h.msg.sent[len(h.msg.sent)-1]
-	t.Log("\n" + rem.text)
-	if rem.chat != "g" || !strings.HasPrefix(rem.text, "Payment reminder") || !strings.Contains(rem.text, "amged:\n• 187.18 to islam (Lamada)\n\nyasmina:\n• 111.82 to islam (Lamada)") || strings.Contains(rem.text, "marven") {
+	if rem.chat != "g" || !strings.HasPrefix(rem.text, "Payment reminder") || !strings.Contains(rem.text, "Payment reminder: Lamada\n• amged: 187.18\n• yasmina: 111.82\n") || !strings.Contains(rem.text, "\nTransfer to islam\n") || strings.Contains(rem.text, "marven") {
 		t.Fatalf("reminder:\n%s", rem.text)
 	}
 	if h.b.nextReminder != next {

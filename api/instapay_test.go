@@ -134,12 +134,7 @@ func TestInstapayQuietHoursAndRestart(t *testing.T) {
 	}
 
 	// Survives a restart.
-	b, err := New(Config{Chat: h.msg, Model: h.llm, Store: h.st, BotUsername: "orderbot", Location: h.b.loc,
-		Now: func() time.Time { return h.now }, Rand: h.b.rnd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.b = b
+	h.restart()
 	if len(h.b.requests) != 1 || h.b.requests[0].Amount != 7500 {
 		t.Fatalf("after restart: %+v", h.b.requests)
 	}
@@ -161,19 +156,10 @@ func TestInstapayNotARequest(t *testing.T) {
 	}
 }
 
-// mentioner is a chat that can mention people (like WhatsApp).
-type mentioner struct {
-	*fakeMessenger
-	ids []string
-	all bool
-}
+// mentioner is a chat that mentions people like WhatsApp does: by number.
+type mentioner struct{ *fakeMessenger }
 
 func (m *mentioner) MentionText(p Member) string { return "@" + strings.Split(p.ID, "@")[0] }
-
-func (m *mentioner) SendMentions(ctx context.Context, chat, text string, ids []string, all bool) (string, error) {
-	m.ids, m.all = ids, all
-	return m.SendText(ctx, chat, text)
-}
 
 // With a chat that can mention, the reminder mentions the payee directly, even
 // one the bot has never seen, and everyone in the chat.

@@ -1,4 +1,4 @@
--- Temporary: deleted by the bot one week after opening, once nobody owes anything.
+-- Temporary: deleted by the bot (see docs/data-retention.md).
 CREATE TABLE IF NOT EXISTS orders (
     id         INTEGER PRIMARY KEY,
     chat_id    TEXT    NOT NULL,
@@ -32,9 +32,6 @@ CREATE TABLE IF NOT EXISTS aliases (
     item       TEXT NOT NULL,
     PRIMARY KEY (restaurant, phrase)
 );
-
--- Removed: the usual open time is no longer learned (cutoff default is configured).
-DROP TABLE IF EXISTS restaurant_stats;
 
 CREATE TABLE IF NOT EXISTS name_links (
     chat_id    TEXT NOT NULL,

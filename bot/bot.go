@@ -24,7 +24,7 @@ type Platform interface {
 
 // Config selects and configures the platform.
 type Config struct {
-	Platform      string // "telegram" (default) or "whatsapp"
+	Platform      string // "telegram" or "whatsapp"
 	TelegramToken string
 	WhatsAppDB    string // where the WhatsApp login session is kept
 	WhatsAppPhone string // the bot's number, only needed to link the first time
@@ -34,7 +34,7 @@ type Config struct {
 // New returns the configured platform.
 func New(c Config) (Platform, error) {
 	switch c.Platform {
-	case "", "telegram":
+	case "telegram":
 		if c.TelegramToken == "" {
 			return nil, fmt.Errorf("TELEGRAM_TOKEN must be set for PLATFORM=telegram")
 		}

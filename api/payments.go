@@ -7,47 +7,30 @@ import (
 	"slices"
 )
 
-// postSplit computes the shares and posts (or edits) the split message. With
-// learnNames, the first split also stores the order's item names (used for
-// typed prices; receipts teach official names instead).
-func (svc *Service) postSplit(ctx context.Context, o *Order, learnNames bool) error {
+// postSplit computes the shares of a priced order and posts the split
+// message. An order is split once: after that it only collects payments.
+func (svc *Service) postSplit(ctx context.Context, o *Order) error {
 	shares, err := svc.computeShares(o)
 	if err != nil {
 		return err
 	}
-	old := map[string]*Share{}
-	for _, s := range o.Shares {
-		old[s.Key] = s
-	}
-	for _, s := range shares {
-		if p, ok := old[s.Key]; ok {
-			s.Paid, s.Reminders = p.Paid, p.Reminders
-		}
-	}
-	markInitiatorPaid(o.InitiatorID, shares)
 	o.Shares = shares
-	first := o.Status != StatusSplit
-	o.Status = StatusSplit
-	if first {
-		id, err := svc.msg.SendText(ctx, o.ChatID, svc.splitText(o))
-		if err != nil {
-			svc.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
-			return fmt.Errorf("sending failed")
-		}
-		o.SplitMsgID = id
-		if learnNames {
-			svc.learn(o)
-		}
-	} else if err := svc.msg.EditText(ctx, o.ChatID, o.SplitMsgID, svc.splitText(o)); err != nil {
-		svc.log.Error("edit split failed", "order", o.ref(), "impact", "split message shows old amounts", "err", err)
+	id, err := svc.msg.SendText(ctx, o.ChatID, svc.splitText(o))
+	if err != nil {
+		svc.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
+		return fmt.Errorf("sending failed")
 	}
+	o.Status, o.SplitMsgID = StatusSplit, id
 	svc.save(o)
-	event := "split updated"
-	if first {
-		event = "split posted"
-	}
-	svc.log.Info(event, "order", o.ref(), "shares", len(o.Shares), "unpaid", unpaid(o), "split_msg", o.SplitMsgID)
+	svc.log.Info("split posted", "order", o.ref(), "shares", len(o.Shares), "unpaid", unpaid(o), "split_msg", o.SplitMsgID)
 	return nil
+}
+
+// showSplit updates o's split message; impact says what is wrong if it can't.
+func (svc *Service) showSplit(ctx context.Context, o *Order, impact string) {
+	if err := svc.msg.EditText(ctx, o.ChatID, o.SplitMsgID, svc.splitText(o)); err != nil {
+		svc.log.Error("edit split failed", "order", o.ref(), "impact", impact, "err", err)
+	}
 }
 
 func (svc *Service) computeShares(o *Order) ([]*Share, error) {
@@ -62,9 +45,9 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 		if p, ok := byKey[key]; ok {
 			return p
 		}
-		p := &person{share: &Share{Key: key, Name: name, AccountID: account}, own: new(big.Rat)}
-		if m, ok := svc.members[o.ChatID][account]; ok {
-			p.share.Username = m.Username
+		p := &person{share: &Share{Key: key, Name: name}, own: new(big.Rat)}
+		if account != "" {
+			o.claim(p.share, svc.member(o.ChatID, account))
 		}
 		byKey[key] = p
 		people = append(people, p)
@@ -76,18 +59,14 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 			return nil, fmt.Errorf("no price for %s", l.Item)
 		}
 		if len(l.Names) == 0 {
-			p := get("a:"+l.OwnerID, l.OwnerName, l.OwnerID)
+			p := get(personKey(l.OwnerID, l.OwnerName), l.OwnerName, l.OwnerID)
 			p.own.Add(p.own, new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1)))
 			continue
 		}
 		for i, part := range lineShares(l, unit) {
 			n := l.Names[i]
 			id := resolve(n.Name)
-			key := "n:" + norm(n.Name)
-			if id != "" {
-				key = "a:" + id
-			}
-			p := get(key, n.Name, id)
+			p := get(personKey(id, n.Name), n.Name, id)
 			p.own.Add(p.own, part)
 		}
 	}
@@ -109,24 +88,25 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 	return out, nil
 }
 
-// learn stores the restaurant, its item names, and aliases from renamed items.
-func (svc *Service) learn(o *Order) {
-	var items []string
-	aliases := map[string]string{}
-	for _, c := range o.combined() {
-		items = append(items, c.Item)
-		for _, l := range c.lines {
-			if l.Original != "" && norm(l.Original) != c.key {
-				aliases[l.Original] = c.Item
-			}
-		}
+// personKey identifies who a share is for: their account, else the name
+// written in the order.
+func personKey(accountID, name string) string {
+	if accountID != "" {
+		return "a:" + accountID
 	}
-	if err := svc.st.Learn(o.Restaurant, items, aliases); err != nil {
-		svc.log.Error("store: learn items failed", "order", o.ref(), "impact", "item names not remembered", "err", err)
+	return "n:" + norm(name)
+}
+
+// claim gives share s to account m. The initiator's own share is paid: they
+// paid the restaurant.
+func (o *Order) claim(s *Share, m Member) {
+	s.Key, s.AccountID, s.Username = personKey(m.ID, s.Name), m.ID, m.Username
+	if m.ID == o.InitiatorID {
+		s.Paid = true
 	}
 }
 
-// HandleReaction handles 👍 added to / removed from a split message.
+// HandleReaction handles one reaction added or removed.
 func (svc *Service) HandleReaction(ctx context.Context, r Reaction) {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
@@ -135,38 +115,53 @@ func (svc *Service) HandleReaction(ctx context.Context, r Reaction) {
 	svc.reaction(ctx, r)
 }
 
+// reaction handles r: closing an Instapay request, or marking payments from
+// a split message or a payment reminder.
 func (svc *Service) reaction(ctx context.Context, r Reaction) {
 	if r.From.ID == "" {
 		return
 	}
 	svc.orient(ctx, r.ChatID)
 	svc.remember(r.ChatID, r.From)
-	if svc.closeRequest(r) {
+	if svc.closeRequest(r) || r.Emoji != ReactOK {
 		return
 	}
-	if r.Emoji != ReactOK || svc.reminderPaid(ctx, r) {
-		return
+	// The split message pays the reactor's shares of its order; a payment
+	// reminder pays every share of theirs it listed.
+	found, matched := false, false
+	for _, o := range svc.ordersIn(r.ChatID, isSplit) {
+		onSplit := o.SplitMsgID == r.MsgID
+		onReminder := slices.ContainsFunc(o.Shares, func(s *Share) bool { return slices.Contains(s.Reminders, r.MsgID) })
+		if !onSplit && !onReminder {
+			continue
+		}
+		found = true
+		shares := svc.sharesOf(ctx, o, r.From)
+		via := "split"
+		if !onSplit {
+			via = "reminder"
+			shares = slices.DeleteFunc(shares, func(s *Share) bool { return !slices.Contains(s.Reminders, r.MsgID) })
+		}
+		if len(shares) == 0 {
+			continue
+		}
+		matched = true
+		svc.setPaid(ctx, o, shares, r.Added, via)
 	}
-	splits := svc.ordersIn(r.ChatID, func(o *Order) bool { return isSplit(o) && o.SplitMsgID == r.MsgID })
-	if len(splits) == 0 {
-		return
-	}
-	o := splits[len(splits)-1]
-	if s := svc.shareFor(o, r.From); s != nil {
-		svc.setPaid(ctx, o, s, r.Added, "split")
-	} else {
-		svc.log.Warn("thumbs-up matched no share", "order", o.ref(), "from", r.From.ID,
+	if found && !matched {
+		svc.log.Warn("thumbs-up matched no share", "from", r.From.ID,
 			"impact", "payment not recorded; the person may need to say \"I'm <name>\"")
 	}
 }
 
-func (svc *Service) shareFor(o *Order, m Member) *Share {
-	for _, s := range o.Shares {
-		if s.AccountID == m.ID {
-			return s
-		}
+// sharesOf is m's shares of o: those with their account (their own lines,
+// and written names linked to them), else the only one whose written name is
+// linked to them or fits them (which it then claims).
+func (svc *Service) sharesOf(ctx context.Context, o *Order, m Member) []*Share {
+	if own := slices.DeleteFunc(slices.Clone(o.Shares), func(s *Share) bool { return s.AccountID != m.ID }); len(own) > 0 {
+		return own
 	}
-	links, _ := svc.st.NameLinks(o.ChatID)
+	links := svc.nameLinks(o.ChatID)
 	var match *Share
 	for _, s := range o.Shares {
 		if s.AccountID != "" {
@@ -179,65 +174,46 @@ func (svc *Service) shareFor(o *Order, m Member) *Share {
 			match = s
 		}
 	}
-	if match != nil {
-		match.AccountID, match.Username = m.ID, m.Username
+	if match == nil {
+		return nil
 	}
-	return match
+	svc.claim(ctx, o, match, m)
+	return []*Share{match}
 }
 
-// markInitiatorPaid marks the initiator's own share paid: they paid the
-// restaurant, so they don't owe themselves.
-func markInitiatorPaid(initiatorID string, shares []*Share) {
-	for _, s := range shares {
-		if s.AccountID != "" && s.AccountID == initiatorID {
-			s.Paid = true
-		}
+// claim gives share s of o to account m (see Order.claim) and saves that,
+// updating the split if it made the share paid.
+func (svc *Service) claim(ctx context.Context, o *Order, s *Share, m Member) {
+	wasPaid := s.Paid
+	o.claim(s, m)
+	svc.save(o)
+	svc.log.Info("share linked to account", "order", o.ref(), "share", s.Key, "paid", s.Paid)
+	if s.Paid != wasPaid {
+		svc.showSplit(ctx, o, "split message shows old payments")
 	}
 }
 
-// reminderPaid handles a 👍 added to (or removed from) a payment reminder: it
-// marks paid (or unpaid) every share of the reactor's that the reminder
-// listed. It reports whether the message was a payment reminder.
-func (svc *Service) reminderPaid(ctx context.Context, r Reaction) bool {
-	found, matched := false, false
-	for _, o := range svc.ordersIn(r.ChatID, isSplit) {
-		listed := false
-		for _, s := range o.Shares {
-			listed = listed || slices.Contains(s.Reminders, r.MsgID)
-		}
-		if !listed {
-			continue
-		}
-		found = true
-		if s := svc.shareFor(o, r.From); s != nil && slices.Contains(s.Reminders, r.MsgID) {
-			svc.setPaid(ctx, o, s, r.Added, "reminder")
-			matched = true
-		}
-	}
-	if found && !matched {
-		svc.log.Warn("thumbs-up matched no share", "from", r.From.ID,
-			"impact", "payment not recorded; the person may need to say \"I'm <name>\"")
-	}
-	return found
-}
-
-// setPaid marks a share paid or unpaid and updates the split message. The
-// initiator's share stays paid: they paid the restaurant.
+// setPaid marks shares of o paid or unpaid and updates the split message.
+// The initiator's shares stay paid: they paid the restaurant.
 // via says which message the 👍 was on, for the log.
-func (svc *Service) setPaid(ctx context.Context, o *Order, s *Share, paid bool, via string) {
-	if s.Paid == paid || s.AccountID == o.InitiatorID {
+func (svc *Service) setPaid(ctx context.Context, o *Order, shares []*Share, paid bool, via string) {
+	changed := 0
+	for _, s := range shares {
+		if s.Paid != paid && s.AccountID != o.InitiatorID {
+			s.Paid = paid
+			changed++
+		}
+	}
+	if changed == 0 {
 		return
 	}
-	s.Paid = paid
 	svc.save(o)
 	event := "marked paid"
 	if !paid {
 		event = "marked unpaid"
 	}
-	svc.log.Info(event, "order", o.ref(), "share", s.Key, "via", via, "unpaid", unpaid(o))
-	if err := svc.msg.EditText(ctx, o.ChatID, o.SplitMsgID, svc.splitText(o)); err != nil {
-		svc.log.Error("edit split failed", "order", o.ref(), "impact", "split message shows old payments", "err", err)
-	}
+	svc.log.Info(event, "order", o.ref(), "shares", changed, "via", via, "unpaid", unpaid(o))
+	svc.showSplit(ctx, o, "split message shows old payments")
 }
 
 func unpaid(o *Order) int {

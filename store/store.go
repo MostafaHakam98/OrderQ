@@ -1,16 +1,16 @@
 // Package store keeps the bot's data in one SQLite file.
 //
-// Orders are stored as JSON blobs and deleted by the bot after a week (unless
-// someone still owes). Restaurants, items, aliases and name links are permanent.
+// Orders and Instapay requests are stored as JSON blobs and deleted by the
+// bot (see docs/data-retention.md). Restaurants, items, aliases, name links
+// and payment links are kept. Keys are made by the caller: the store keeps
+// and matches them as given.
 package store
 
 import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	"strings"
 	"time"
-	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -18,7 +18,6 @@ import (
 //go:embed schema.sql
 var schema string
 
-// Store is a SQLite-backed store.
 type Store struct{ db *sql.DB }
 
 // Open opens (or creates) the database at path. Use ":memory:" for tests.
@@ -37,74 +36,34 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
-
-// key matches api's norm: lower case, no invisible format characters
-// (U+2060, U+200B-U+200F, U+FEFF, ...), single spaces.
-func key(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, s)
-	return strings.Join(strings.Fields(s), " ")
-}
 
 // SaveOrder inserts (id == 0) or updates an order and returns its id.
 func (s *Store) SaveOrder(id int64, chatID string, created time.Time, data []byte) (int64, error) {
 	if id == 0 {
-		res, err := s.db.Exec(`INSERT INTO orders(chat_id, created_at, data) VALUES(?, ?, ?)`,
-			chatID, created.Unix(), string(data))
-		if err != nil {
-			return 0, err
-		}
-		return res.LastInsertId()
+		return s.insert(`INSERT INTO orders(chat_id, created_at, data) VALUES(?, ?, ?)`, chatID, created.Unix(), string(data))
 	}
 	_, err := s.db.Exec(`UPDATE orders SET data = ? WHERE id = ?`, string(data), id)
 	return id, err
 }
 
-// DeleteOrder deletes an order.
 func (s *Store) DeleteOrder(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM orders WHERE id = ?`, id)
 	return err
 }
 
 // LoadOrders returns every stored order by id.
-func (s *Store) LoadOrders() (map[int64][]byte, error) {
-	rows, err := s.db.Query(`SELECT id, data FROM orders`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64][]byte{}
-	for rows.Next() {
-		var id int64
-		var data string
-		if err := rows.Scan(&id, &data); err != nil {
-			return nil, err
-		}
-		out[id] = []byte(data)
-	}
-	return out, rows.Err()
-}
+func (s *Store) LoadOrders() (map[int64][]byte, error) { return s.blobs(`SELECT id, data FROM orders`) }
 
 // SaveRequest inserts (id == 0) or updates an Instapay request and returns its id.
 func (s *Store) SaveRequest(id int64, chatID string, data []byte) (int64, error) {
 	if id == 0 {
-		res, err := s.db.Exec(`INSERT INTO requests(chat_id, data) VALUES(?, ?)`, chatID, string(data))
-		if err != nil {
-			return 0, err
-		}
-		return res.LastInsertId()
+		return s.insert(`INSERT INTO requests(chat_id, data) VALUES(?, ?)`, chatID, string(data))
 	}
 	_, err := s.db.Exec(`UPDATE requests SET data = ? WHERE id = ?`, string(data), id)
 	return id, err
 }
 
-// DeleteRequest deletes an Instapay request.
 func (s *Store) DeleteRequest(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM requests WHERE id = ?`, id)
 	return err
@@ -112,21 +71,7 @@ func (s *Store) DeleteRequest(id int64) error {
 
 // LoadRequests returns every stored Instapay request by id.
 func (s *Store) LoadRequests() (map[int64][]byte, error) {
-	rows, err := s.db.Query(`SELECT id, data FROM requests`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64][]byte{}
-	for rows.Next() {
-		var id int64
-		var data string
-		if err := rows.Scan(&id, &data); err != nil {
-			return nil, err
-		}
-		out[id] = []byte(data)
-	}
-	return out, rows.Err()
+	return s.blobs(`SELECT id, data FROM requests`)
 }
 
 // Restaurants returns all known restaurant names.
@@ -134,34 +79,34 @@ func (s *Store) Restaurants() ([]string, error) {
 	return s.strings(`SELECT name FROM restaurants ORDER BY name`)
 }
 
-// Items returns the known item names of a restaurant.
-func (s *Store) Items(restaurant string) ([]string, error) {
-	return s.strings(`SELECT name FROM items WHERE restaurant = ? ORDER BY name`, key(restaurant))
+// Items returns the item names learned for a restaurant.
+func (s *Store) Items(restaurantKey string) ([]string, error) {
+	return s.strings(`SELECT name FROM items WHERE restaurant = ? ORDER BY name`, restaurantKey)
 }
 
 // Aliases returns phrase -> item name for a restaurant.
-func (s *Store) Aliases(restaurant string) (map[string]string, error) {
-	return s.pairs(`SELECT phrase, item FROM aliases WHERE restaurant = ?`, key(restaurant))
+func (s *Store) Aliases(restaurantKey string) (map[string]string, error) {
+	return s.pairs(`SELECT phrase, item FROM aliases WHERE restaurant = ?`, restaurantKey)
 }
 
-// Learn saves a restaurant, its item names and aliases.
-func (s *Store) Learn(restaurant string, items []string, aliases map[string]string) error {
+// Learn saves a restaurant's name, its items (key -> name) and aliases
+// (phrase -> item name), replacing what was stored under the same keys.
+func (s *Store) Learn(restaurantKey, restaurant string, items, aliases map[string]string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	r := key(restaurant)
-	if _, err := tx.Exec(`INSERT INTO restaurants(key, name) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name`, r, restaurant); err != nil {
+	if _, err := tx.Exec(`INSERT INTO restaurants(key, name) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name`, restaurantKey, restaurant); err != nil {
 		return err
 	}
-	for _, it := range items {
-		if _, err := tx.Exec(`INSERT INTO items(restaurant, key, name) VALUES(?, ?, ?) ON CONFLICT DO UPDATE SET name = excluded.name`, r, key(it), it); err != nil {
+	for k, name := range items {
+		if _, err := tx.Exec(`INSERT INTO items(restaurant, key, name) VALUES(?, ?, ?) ON CONFLICT DO UPDATE SET name = excluded.name`, restaurantKey, k, name); err != nil {
 			return err
 		}
 	}
 	for phrase, it := range aliases {
-		if _, err := tx.Exec(`INSERT INTO aliases(restaurant, phrase, item) VALUES(?, ?, ?) ON CONFLICT DO UPDATE SET item = excluded.item`, r, key(phrase), it); err != nil {
+		if _, err := tx.Exec(`INSERT INTO aliases(restaurant, phrase, item) VALUES(?, ?, ?) ON CONFLICT DO UPDATE SET item = excluded.item`, restaurantKey, phrase, it); err != nil {
 			return err
 		}
 	}
@@ -169,9 +114,9 @@ func (s *Store) Learn(restaurant string, items []string, aliases map[string]stri
 }
 
 // LinkName stores that a written name in a chat belongs to an account.
-func (s *Store) LinkName(chatID, name, accountID string) error {
+func (s *Store) LinkName(chatID, nameKey, accountID string) error {
 	_, err := s.db.Exec(`INSERT INTO name_links(chat_id, name, account_id) VALUES(?, ?, ?)
-		ON CONFLICT DO UPDATE SET account_id = excluded.account_id`, chatID, key(name), accountID)
+		ON CONFLICT DO UPDATE SET account_id = excluded.account_id`, chatID, nameKey, accountID)
 	return err
 }
 
@@ -189,7 +134,6 @@ func (s *Store) SavePayLink(chatID, accountID, link string) error {
 	return err
 }
 
-// DeletePayLink removes an account's payment link in a chat.
 func (s *Store) DeletePayLink(chatID, accountID string) error {
 	_, err := s.db.Exec(`DELETE FROM pay_links WHERE chat_id = ? AND account_id = ?`, chatID, accountID)
 	return err
@@ -198,6 +142,32 @@ func (s *Store) DeletePayLink(chatID, accountID string) error {
 // PayLinks returns account id -> payment link for a chat.
 func (s *Store) PayLinks(chatID string) (map[string]string, error) {
 	return s.pairs(`SELECT account_id, link FROM pay_links WHERE chat_id = ?`, chatID)
+}
+
+func (s *Store) insert(q string, args ...any) (int64, error) {
+	res, err := s.db.Exec(q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) blobs(q string) (map[int64][]byte, error) {
+	rows, err := s.db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]byte{}
+	for rows.Next() {
+		var id int64
+		var data string
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		out[id] = []byte(data)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) strings(q string, args ...any) ([]string, error) {

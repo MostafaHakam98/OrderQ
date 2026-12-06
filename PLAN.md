@@ -33,11 +33,11 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Fees | Service fee, tax and discounts proportional to what each person ordered; delivery and rider tip split equally |
 | Currency | EGP, no rounding (see P6) |
 | Payments | A person marks themselves paid by reacting with **👍** on the split message; removing that reaction marks them unpaid again. Other reactions are ignored. Paying for someone else is not supported in v1. No LLM involved |
-| Reminders | Daily, at a **random time between 10:00 and 19:00 Cairo time** (new random time each day): one group message mentioning everyone who still owes |
+| Reminders | Daily, at a **random time between 10:00 and 19:00 Cairo time** (new random time each day): one group message per order with unpaid shares, mentioning who still owes on it and naming who to transfer to (with their payment link) |
 | Close summary | Posted **in the group** (no DM for now) |
 | Bot language | English (understands Arabic / Franco-Arabic input) |
 | Bot noise | React instead of sending messages wherever possible |
-| LLM error / quota exhausted | Retry up to `GEMINI_RETRIES` times (default 3, i.e. 4 attempts, after ~2 s, ~5 s, then ~10 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
+| LLM error / quota exhausted | Retry up to `MODEL_RETRIES` times (default 3, i.e. 4 attempts, after ~2 s, ~5 s, then ~10 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
 | Retention | Order data deleted 2 days after the order is settled (everyone paid, or cancelled). Orders never split are deleted 1 week after opening. Orders where someone still owes stay (and get reminders) until everyone has paid. See [docs/data-retention.md](docs/data-retention.md) |
 | Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), name↔account links |
 | Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
@@ -64,7 +64,7 @@ can read messages while an order is open.
 2. After the total is given: the split, in the group. People react on it to mark
    themselves paid, and it is **edited in place** (no notification) to show who has paid.
 3. Daily, at a random time between 10:00 and 19:00: one reminder for each group with
-   unpaid shares (one message per group, covering all its orders).
+   unpaid shares (one message per order: its debtors, then who to transfer to).
 
 ---
 
@@ -90,8 +90,9 @@ can read messages while an order is open.
   - A written name in a list (`(marven)`) is matched locally against the **username and
     display name** of group members the bot knows (case-insensitive, first name or
     username). No Gemini, no stored roster.
-  - Telegram has no API to list all members, so the bot knows members from messages,
-    joins and reactions it sees. WhatsApp can fetch the full participant list on join.
+  - Telegram has no API to list all members, so the bot knows members from the messages
+    and reactions it sees. On WhatsApp it loads the group's member list the first time it
+    works there, then hourly.
   - A reaction on the split marks paid the line owner that matches the reacting account.
   - Rare fallback (Arabic-script display name, two members with the same first name):
     the person says "@orderbot I'm marven" once; that link is stored and never expires.
@@ -213,7 +214,8 @@ set, so only items from orders that actually happened are stored.
 
 ## 9. Code layout
 
-One binary, one container. Dependencies point one way: bot → api → model.
+One binary, one container. `api` depends on no other package here: `bot` and `model`
+depend on it (they implement its `Chat` and `Model`), and `main.go` wires them together.
 
 ```
 main.go          config (env vars), wires one bot + the api + the model
@@ -222,7 +224,10 @@ api/             order logic: lists, merging, receipts, split, payments, jobs.
 bot/             chat platforms, chosen by PLATFORM=telegram|whatsapp
   telegram/      Bot API over plain net/http (long polling)
   whatsapp/      whatsmeow linked device (pairing code; session in SQLite)
-model/gemini/    Gemini over plain net/http (JSON schema output, retries)
+model/           the model chosen by MODEL_PROVIDER=gemini|openai
+  llm/           what every model is asked (prompts, answer schemas) and retries
+  gemini/        Gemini over plain net/http (JSON schema output)
+  openai/        any OpenAI-compatible server (schema in the prompt, one repair)
 store/           SQLite, embedded schema.sql
 cmd/eval/        runs the model on saved samples
 ```
@@ -232,8 +237,9 @@ type Chat interface {   // implemented by bot/telegram, bot/whatsapp
     SendText(ctx, chatID, text string) (msgID string, err error)
     EditText(ctx, chatID, msgID, text string) error
     React(ctx, chatID, msgID, emoji string) error
-}                       // optional: Typing, FetchImage
-type Model interface {  // implemented by model/gemini
+    Typing, FetchImage, MentionText, SendMentions
+}                       // optional: Roster (a group's members; WhatsApp only)
+type Model interface {  // implemented by model/gemini, model/openai
     Interpret(ctx, Context) (Interpretation, error)
     ReadReceipt(ctx, ReceiptContext, image []byte, mime string) (Receipt, error)
 }
