@@ -167,9 +167,6 @@ type Store interface {
 	SavePayLink(chatID, accountID, link string) error
 	DeletePayLink(chatID, accountID string) error
 	PayLinks(chatID string) (map[string]string, error)
-	// Chats the bot has introduced itself in.
-	Introduced() ([]string, error)
-	MarkIntroduced(chatID string) error
 	// Ordering tips sent to a person privately (see tips.go).
 	TipsSent(accountID string) ([]string, error)
 	MarkTip(accountID, tip string) error

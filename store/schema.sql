@@ -50,11 +50,8 @@ CREATE TABLE IF NOT EXISTS pay_links (
     PRIMARY KEY (chat_id, account_id)
 );
 
--- Groups the bot has introduced itself in, so it does so only once.
-CREATE TABLE IF NOT EXISTS introduced (
-    chat_id TEXT PRIMARY KEY,
-    at      INTEGER NOT NULL
-);
+-- The bot introduces itself only when asked now, so it no longer tracks where it did.
+DROP TABLE IF EXISTS introduced;
 
 -- Per person: which ordering tips the bot sent them privately, so each is sent once.
 CREATE TABLE IF NOT EXISTS tips (

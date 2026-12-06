@@ -5,28 +5,28 @@ import (
 	"testing"
 )
 
-func TestIntroducesItselfOncePerGroup(t *testing.T) {
+// The bot introduces itself only when mentioned and asked, never on its own,
+// and asking doesn't go to the LLM.
+func TestIntroducesItselfWhenAsked(t *testing.T) {
 	h := newHarness(t)
-	inNew := func(m *Message) { m.ChatID = "new" }
 	intros := func() int {
 		n := 0
 		for _, s := range h.msg.sent {
-			if s.chat == "new" && strings.HasPrefix(s.text, "👋 I'm OrderQ") {
+			if strings.HasPrefix(s.text, "👋 I'm OrderQ") && strings.Contains(s.text, `"@orderbot order from baraka`) {
 				n++
 			}
 		}
 		return n
 	}
-
-	h.say(ali, nil, inNew)
-	if intros() != 1 || !strings.Contains(h.msg.sent[0].text, `"@orderbot order from baraka`) {
-		t.Fatalf("first message: %d intros, sent %v", intros(), h.msg.sent)
+	h.say(ali, nil, text("hi all"))
+	h.say(ali, nil, text("welcome omar"))
+	if intros() != 0 {
+		t.Fatalf("intro without being asked: %v", h.msg.sent)
 	}
-	h.say(omar, nil, inNew)
-	h.restart()
-	h.say(ali, nil, inNew)
-	if intros() != 1 {
-		t.Fatalf("intro posted %d times", intros())
+	h.say(ali, nil, text("@201000000000 introduce yourself"), mention)
+	h.say(omar, nil, text("@OrderQ Welcome!"), mention)
+	if intros() != 2 || len(h.llm.calls) != 0 {
+		t.Fatalf("%d intros, %d llm calls", intros(), len(h.llm.calls))
 	}
 }
 

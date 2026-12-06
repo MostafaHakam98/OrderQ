@@ -3,13 +3,14 @@ package api
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // Name is what the bot calls itself.
 const Name = "OrderQ"
 
-// introText is posted once in each group, the first time the bot sees a
-// message there: what the bot does, then the rules (helpText).
+// introText is posted when someone asks the bot to introduce itself: what
+// it does, then the rules (helpText).
 func (svc *Service) introText() string {
 	return fmt.Sprintf("👋 I'm %s. I combine everyone's items, split the receipt, and remind whoever still owes.\n\n", Name) +
 		svc.helpText()
@@ -26,18 +27,30 @@ func (svc *Service) helpText() string {
 🔒 closes it, 👍 on the split means paid.`, Name, svc.username)
 }
 
-// introduce posts the intro in a group the bot hasn't introduced itself in.
-func (svc *Service) introduce(ctx context.Context, chatID string) {
-	if svc.introduced[chatID] {
-		return
+// introWords, in a message mentioning the bot, ask it to introduce itself:
+// "@OrderQ introduce yourself", "@OrderQ welcome".
+var introWords = map[string]bool{"introduce": true, "intro": true, "introduction": true, "welcome": true}
+
+// handleIntroRequest posts the intro when m mentions the bot and asks for
+// it. It reports whether it handled m.
+func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
+	if !m.MentionsBot || m.ImageID != "" {
+		return false
 	}
-	if err := svc.st.MarkIntroduced(chatID); err != nil {
-		svc.log.Error("store: mark introduced failed", "impact", "intro not posted, will retry", "err", err)
-		return
+	var words []string
+	for _, w := range strings.Fields(m.Text) {
+		if !strings.HasPrefix(w, "@") { // the mention itself
+			words = append(words, w)
+		}
 	}
-	svc.introduced[chatID] = true
-	svc.log.Info("introduced")
-	svc.send(ctx, chatID, svc.introText())
+	for _, w := range strings.Fields(phraseKey(strings.Join(words, " "))) {
+		if introWords[w] {
+			svc.log.Info("introduced")
+			svc.send(ctx, m.ChatID, svc.introText())
+			return true
+		}
+	}
+	return false
 }
 
 // help answers a private message with what the bot does.

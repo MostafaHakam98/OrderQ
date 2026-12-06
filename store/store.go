@@ -2,7 +2,7 @@
 //
 // Orders and Instapay requests are stored as JSON blobs and deleted by the
 // bot (see docs/data-retention.md). Restaurants, items, aliases, name links,
-// payment links, the groups the bot introduced itself in and the tips it sent are kept. Keys are made by the caller: the store keeps
+// payment links, and the tips it sent are kept. Keys are made by the caller: the store keeps
 // and matches them as given.
 package store
 
@@ -142,17 +142,6 @@ func (s *Store) DeletePayLink(chatID, accountID string) error {
 // PayLinks returns account id -> payment link for a chat.
 func (s *Store) PayLinks(chatID string) (map[string]string, error) {
 	return s.pairs(`SELECT account_id, link FROM pay_links WHERE chat_id = ?`, chatID)
-}
-
-// Introduced lists the chats the bot has introduced itself in.
-func (s *Store) Introduced() ([]string, error) {
-	return s.strings(`SELECT chat_id FROM introduced`)
-}
-
-// MarkIntroduced records that the bot introduced itself in a chat.
-func (s *Store) MarkIntroduced(chatID string) error {
-	_, err := s.db.Exec(`INSERT INTO introduced(chat_id, at) VALUES(?, ?) ON CONFLICT DO NOTHING`, chatID, time.Now().Unix())
-	return err
 }
 
 // TipsSent lists the tips already sent to an account.
