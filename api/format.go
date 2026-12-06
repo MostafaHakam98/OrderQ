@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 func summaryText(o *Order, resolve resolver) string {
@@ -63,23 +62,41 @@ func splitText(o *Order) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func reminderText(orders []*Order, loc *time.Location) string {
-	var sb strings.Builder
-	sb.WriteString("Payment reminder\n")
+// reminderText lists, per person who owes, everything they owe and to whom:
+//
+//	@ouf:
+//	• 50.00 to @aloush (Lamada)
+//	• 60.00 to @youssef (Costa)
+//
+// (one debt per line, so it reads well on a phone)
+// so one 👍 confirms all of it. payee names who each order's money goes to
+// (its initiator). It returns the unpaid shares it listed.
+func reminderText(orders []*Order, payee func(*Order) string) (string, []*Share) {
+	var keys []string
+	lines := map[string][]string{}
+	who := map[string]string{}
+	var listed []*Share
 	for _, o := range orders {
-		var unpaid []string
 		for _, s := range o.Shares {
 			if s.Paid {
 				continue
 			}
-			who := s.Name
-			if s.Username != "" {
-				who = "@" + s.Username
+			if _, ok := lines[s.Key]; !ok {
+				keys = append(keys, s.Key)
+				who[s.Key] = s.Name
+				if s.Username != "" {
+					who[s.Key] = "@" + s.Username
+				}
 			}
-			unpaid = append(unpaid, fmt.Sprintf("%s %s", who, egp(s.Amount)))
+			lines[s.Key] = append(lines[s.Key], fmt.Sprintf("%s to %s (%s)", egp(s.Amount), payee(o), o.Restaurant))
+			listed = append(listed, s)
 		}
-		fmt.Fprintf(&sb, "%s (%s): %s\n", o.Restaurant, o.CreatedAt.In(loc).Format("2 Jan"), strings.Join(unpaid, ", "))
 	}
-	sb.WriteString("React 👍 on the split message after you pay.")
-	return sb.String()
+	var sb strings.Builder
+	sb.WriteString("Payment reminder\n")
+	for _, k := range keys {
+		fmt.Fprintf(&sb, "\n%s:\n• %s\n", who[k], strings.Join(lines[k], "\n• "))
+	}
+	sb.WriteString("\nReact 👍 here after you pay: it marks everything under your name as paid.")
+	return sb.String(), listed
 }

@@ -420,6 +420,9 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 	for _, s := range h.msg.sent[sentBefore:] {
 		if strings.HasPrefix(s.text, "Payment reminder") {
 			reminders = append(reminders, time.Time{})
+			if !strings.Contains(s.text, "Ali:\n• 30.00 to @islam_a (Lamada)") {
+				t.Fatalf("reminder doesn't say who to pay:\n%s", s.text)
+			}
 		}
 	}
 	if len(reminders) != 2 {

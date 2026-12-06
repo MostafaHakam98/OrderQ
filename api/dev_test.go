@@ -50,12 +50,24 @@ func TestDevFlow(t *testing.T) {
 		}
 	}
 
+	// islam started the order and paid the restaurant: already paid, and an
+	// "unpaid" from them changes nothing.
+	for _, s := range o.Shares {
+		if (s.Name == "islam") != s.Paid {
+			t.Fatalf("after the split only islam is paid: %+v", s)
+		}
+	}
+	as("as islam: unpaid", nil)
+	if !strings.Contains(h.msg.edits[o.SplitMsgID]+h.msg.sent[len(h.msg.sent)-1].text, "✓ islam") {
+		t.Fatal("initiator marked unpaid")
+	}
+
 	as("as marven: paid", nil)
 	as("as amged: paid", nil)
 	as("as amged: unpaid", nil)
 	text := h.msg.edits[o.SplitMsgID]
 	t.Log("\n" + text)
-	if !strings.Contains(text, "✓ marven") || strings.Contains(text, "✓ amged") {
+	if !strings.Contains(text, "✓ marven") || !strings.Contains(text, "✓ islam") || strings.Contains(text, "✓ amged") {
 		t.Fatalf("payments:\n%s", text)
 	}
 
@@ -65,7 +77,7 @@ func TestDevFlow(t *testing.T) {
 	as("as islam: remind", nil)
 	rem := h.msg.sent[len(h.msg.sent)-1]
 	t.Log("\n" + rem.text)
-	if rem.chat != "g" || !strings.HasPrefix(rem.text, "Payment reminder") || !strings.Contains(rem.text, "amged 187.18") || strings.Contains(rem.text, "marven") {
+	if rem.chat != "g" || !strings.HasPrefix(rem.text, "Payment reminder") || !strings.Contains(rem.text, "amged:\n• 187.18 to islam (Lamada)\n\nyasmina:\n• 111.82 to islam (Lamada)") || strings.Contains(rem.text, "marven") {
 		t.Fatalf("reminder:\n%s", rem.text)
 	}
 	if h.b.nextReminder != next {

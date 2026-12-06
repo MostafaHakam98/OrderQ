@@ -110,3 +110,80 @@ func TestWhoShowsCountsOnlyWhenUseful(t *testing.T) {
 		}
 	}
 }
+
+// A payment reminder lists, per person, everything they owe. Their 👍 on it
+// marks all of it paid; removing it unmarks it; other people's 👍 marks only
+// their own shares.
+func TestReminderReactionPaysEverythingListed(t *testing.T) {
+	h := newHarness(t)
+	split := func(initiator Member, restaurant string, total float64) *Order {
+		h.say(initiator, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: restaurant}, mention)
+		h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+		h.say(marv, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "water"}}})
+		h.say(initiator, &Interpretation{Intent: IntentClose, Confident: true})
+		h.say(initiator, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, total / 2}, {2, total / 2}}, Total: total})
+		o := h.b.orders[len(h.b.orders)-1]
+		if o.Status != StatusSplit {
+			t.Fatalf("%s not split", restaurant)
+		}
+		return o
+	}
+	lamada := split(islam, "Lamada", 100)
+	costa := split(ali, "Costa", 120)
+
+	h.b.remindChat(context.Background(), "g")
+	rem := h.msg.sent[len(h.msg.sent)-1]
+	want := `Payment reminder
+
+Omar:
+• 50.00 to @islam_a (Lamada)
+• 60.00 to Ali (Costa)
+
+Marven Fawzy:
+• 50.00 to @islam_a (Lamada)
+• 60.00 to Ali (Costa)
+
+React 👍 here after you pay: it marks everything under your name as paid.`
+	if rem.text != want {
+		t.Fatalf("reminder:\n%s", rem.text)
+	}
+	paid := func(o *Order, m Member) bool {
+		for _, s := range o.Shares {
+			if s.AccountID == m.ID {
+				return s.Paid
+			}
+		}
+		t.Fatalf("no share for %s", m.Name)
+		return false
+	}
+
+	// Omar's 👍 on the reminder pays both his shares, and both splits show it.
+	h.react(omar, rem.id, ReactOK)
+	if !paid(lamada, omar) || !paid(costa, omar) || paid(lamada, marv) || paid(costa, marv) {
+		t.Fatal("omar's 👍 should pay exactly his two shares")
+	}
+	if !strings.Contains(h.msg.edits[lamada.SplitMsgID], "✓ Omar") || !strings.Contains(h.msg.edits[costa.SplitMsgID], "✓ Omar") {
+		t.Fatal("split messages not updated")
+	}
+
+	// Removing it unmarks both.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: rem.id, From: omar, Emoji: ReactOK, Added: false})
+	if paid(lamada, omar) || paid(costa, omar) {
+		t.Fatal("removing the 👍 didn't unmark")
+	}
+
+	// A newer reminder doesn't stop the older one from working, and it
+	// survives a restart.
+	h.b.remindChat(context.Background(), "g")
+	b, err := New(Config{Chat: h.msg, Model: h.llm, Store: h.st, BotUsername: "orderbot", Location: h.b.loc,
+		Now: func() time.Time { return h.now }, Rand: h.b.rnd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.b = b
+	h.react(marv, rem.id, ReactOK)
+	lamada, costa = h.b.orders[0], h.b.orders[1]
+	if !paid(lamada, marv) || !paid(costa, marv) || paid(lamada, omar) {
+		t.Fatal("older reminder didn't work after a restart")
+	}
+}

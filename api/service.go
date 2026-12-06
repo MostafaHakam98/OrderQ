@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -107,6 +108,9 @@ func New(c Config) (*Service, error) {
 			continue
 		}
 		o.ID = id
+		if o.Status == StatusSplit { // split before initiators were marked paid
+			markInitiatorPaid(o.InitiatorID, o.Shares)
+		}
 		b.orders = append(b.orders, o)
 	}
 	sort.Slice(b.orders, func(i, j int) bool { return b.orders[i].ID < b.orders[j].ID })
@@ -637,13 +641,16 @@ func (b *Service) postSplit(ctx context.Context, o *Order, learnNames bool) erro
 	if err != nil {
 		return err
 	}
-	paid := map[string]bool{}
+	old := map[string]*Share{}
 	for _, s := range o.Shares {
-		paid[s.Key] = s.Paid
+		old[s.Key] = s
 	}
 	for _, s := range shares {
-		s.Paid = paid[s.Key]
+		if p, ok := old[s.Key]; ok {
+			s.Paid, s.Reminders = p.Paid, p.Reminders
+		}
 	}
+	markInitiatorPaid(o.InitiatorID, shares)
 	o.Shares = shares
 	first := o.Status != StatusSplit
 	o.Status = StatusSplit
@@ -754,7 +761,7 @@ func (b *Service) reaction(ctx context.Context, r Reaction) {
 	if b.closeRequest(r) {
 		return
 	}
-	if r.Emoji != ReactOK {
+	if r.Emoji != ReactOK || b.reminderPaid(ctx, r) {
 		return
 	}
 	var o *Order
@@ -766,14 +773,8 @@ func (b *Service) reaction(ctx context.Context, r Reaction) {
 	if o == nil {
 		return
 	}
-	s := b.shareFor(o, r.From)
-	if s == nil || s.Paid == r.Added {
-		return
-	}
-	s.Paid = r.Added
-	b.save(o)
-	if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
-		b.log.Error("edit split", "err", err)
+	if s := b.shareFor(o, r.From); s != nil {
+		b.setPaid(ctx, o, s, r.Added)
 	}
 }
 
@@ -863,6 +864,16 @@ func (b *Service) Tick(ctx context.Context) {
 	b.orders = kept
 }
 
+// markInitiatorPaid marks the initiator's own share paid: they paid the
+// restaurant, so they don't owe themselves.
+func markInitiatorPaid(initiatorID string, shares []*Share) {
+	for _, s := range shares {
+		if s.AccountID != "" && s.AccountID == initiatorID {
+			s.Paid = true
+		}
+	}
+}
+
 // expired orders are deleted: settled ones settledFor after settling, open
 // and closed ones that never got split retention after opening.
 func expired(o *Order, now time.Time) bool {
@@ -930,11 +941,68 @@ func (b *Service) remindChat(ctx context.Context, chatID string) bool {
 	if len(owing) == 0 {
 		return false
 	}
-	b.send(ctx, chatID, reminderText(owing, b.loc))
+	text, listed := reminderText(owing, b.initiator)
+	id, err := b.msg.SendText(ctx, chatID, text)
+	if err != nil {
+		b.log.Error("send reminder", "err", err)
+		return true
+	}
+	for _, s := range listed {
+		s.Reminders = append(s.Reminders, id)
+	}
+	for _, o := range owing {
+		b.save(o)
+	}
 	return true
 }
 
+// reminderPaid handles a 👍 added to (or removed from) a payment reminder: it
+// marks paid (or unpaid) every share of the reactor's that the reminder
+// listed. It reports whether the message was a payment reminder.
+func (b *Service) reminderPaid(ctx context.Context, r Reaction) bool {
+	found := false
+	for _, o := range b.orders {
+		if o.ChatID != r.ChatID || o.Status != StatusSplit {
+			continue
+		}
+		listed := false
+		for _, s := range o.Shares {
+			listed = listed || slices.Contains(s.Reminders, r.MsgID)
+		}
+		if !listed {
+			continue
+		}
+		found = true
+		if s := b.shareFor(o, r.From); s != nil && slices.Contains(s.Reminders, r.MsgID) {
+			b.setPaid(ctx, o, s, r.Added)
+		}
+	}
+	return found
+}
+
+// setPaid marks a share paid or unpaid and updates the split message. The
+// initiator's share stays paid: they paid the restaurant.
+func (b *Service) setPaid(ctx context.Context, o *Order, s *Share, paid bool) {
+	if s.Paid == paid || s.AccountID == o.InitiatorID {
+		return
+	}
+	s.Paid = paid
+	b.save(o)
+	if err := b.msg.EditText(ctx, o.ChatID, o.SplitMsgID, splitText(o)); err != nil {
+		b.log.Error("edit split", "err", err)
+	}
+}
+
 // --- helpers ---
+
+// initiator names who started o (and paid the restaurant): their @username
+// when the bot has seen it, else their display name.
+func (b *Service) initiator(o *Order) string {
+	if m, ok := b.members[o.ChatID][o.InitiatorID]; ok && m.Username != "" {
+		return "@" + m.Username
+	}
+	return o.InitiatorName
+}
 
 func (b *Service) active(chatID string) []*Order {
 	var out []*Order

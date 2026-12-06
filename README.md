@@ -78,7 +78,8 @@ them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then
 without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
 never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
-19:00 (Cairo). Orders are deleted 2 days after everyone has paid ([data retention](docs/data-retention.md)).
+19:00 (Cairo). It lists each person with everything they owe and to whom; a 👍 on it marks
+all of that person's listed shares paid. Orders are deleted 2 days after everyone has paid ([data retention](docs/data-retention.md)).
 
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay

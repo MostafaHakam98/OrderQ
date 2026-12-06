@@ -43,6 +43,9 @@ type Share struct {
 	Username  string `json:"username,omitempty"`
 	Amount    int64  `json:"amount"` // piasters
 	Paid      bool   `json:"paid"`
+	// Reminders are the payment reminders that listed this share as unpaid;
+	// a 👍 on one of them marks it paid.
+	Reminders []string `json:"reminders,omitempty"`
 }
 
 // Order is a group order. It is stored as JSON.
