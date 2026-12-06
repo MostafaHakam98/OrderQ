@@ -59,6 +59,7 @@ ordered what.
 | `items` | Official item names per restaurant, taken from receipts and orders that got a total |
 | `aliases` | How the group writes an item ("cappuccino M") and the item it means |
 | `name_links` | Per chat: a name people write ("Marven") and the chat account it belongs to |
+| `introduced` | The chats the bot has posted its intro in, and when, so it posts it only once |
 
 ## Never stored
 

@@ -66,6 +66,7 @@ type Service struct {
 	oriented      map[string]time.Time         // chat -> when its member list was last loaded
 	reasons       map[string]string            // chat/msg -> why the bot reacted 🤔
 	pending       map[string]*pendingChoice    // chat/question msg -> message waiting for "which order?"
+	introduced    map[string]bool              // chats the bot has introduced itself in
 	nextReminder  time.Time
 }
 
@@ -73,7 +74,8 @@ type Service struct {
 func New(c Config) (*Service, error) {
 	svc := &Service{msg: c.Chat, llm: c.Model, st: c.Store, username: c.BotUsername, loc: c.Location,
 		now: c.Now, rnd: c.Rand, log: c.Log, dev: c.DevImpersonate, defaultCutoff: c.DefaultCutoff,
-		members: map[string]map[string]Member{}, oriented: map[string]time.Time{}, reasons: map[string]string{}, pending: map[string]*pendingChoice{}}
+		members: map[string]map[string]Member{}, oriented: map[string]time.Time{}, reasons: map[string]string{}, pending: map[string]*pendingChoice{},
+		introduced: map[string]bool{}}
 	if svc.loc == nil || svc.defaultCutoff <= 0 {
 		return nil, fmt.Errorf("api: Config needs a Location and a DefaultCutoff")
 	}
@@ -115,6 +117,13 @@ func New(c Config) (*Service, error) {
 	if err := svc.loadRequests(); err != nil {
 		return nil, err
 	}
+	chats, err := svc.st.Introduced()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range chats {
+		svc.introduced[c] = true
+	}
 	sort.Slice(svc.requests, func(i, j int) bool { return svc.requests[i].ID < svc.requests[j].ID })
 	svc.log.Info("state loaded", "orders", len(svc.orders), "requests", len(svc.requests))
 	return svc, nil
@@ -125,9 +134,14 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	defer svc.scope("message", "chat", m.ChatID, "msg", m.MsgID)()
-	if m.Private || m.From.ID == "" {
+	if m.From.ID == "" {
 		return
 	}
+	if m.Private {
+		svc.help(ctx, m)
+		return
+	}
+	svc.introduce(ctx, m.ChatID)
 	svc.orient(ctx, m.ChatID)
 	svc.log.Debug("message in", "photo", m.ImageID != "", "to_bot", m.MentionsBot || m.ReplyToBot,
 		"reply_to", m.ReplyToMsgID, "chars", len([]rune(m.Text)))

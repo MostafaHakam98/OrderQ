@@ -49,3 +49,9 @@ CREATE TABLE IF NOT EXISTS pay_links (
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (chat_id, account_id)
 );
+
+-- Groups the bot has introduced itself in, so it does so only once.
+CREATE TABLE IF NOT EXISTS introduced (
+    chat_id TEXT PRIMARY KEY,
+    at      INTEGER NOT NULL
+);

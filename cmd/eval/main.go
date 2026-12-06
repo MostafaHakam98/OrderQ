@@ -45,7 +45,7 @@ func main() {
 	}
 
 	samples := []sample{
-		{"@orderbot order from Lamada, close in 30 min", "", func(in api.Interpretation) string {
+		{"@OrderQ order from Lamada, close in 30 min", "", func(in api.Interpretation) string {
 			if in.Intent != api.IntentOpenOrder || in.Restaurant != "Lamada" || in.CloseInMinutes != 30 {
 				return fmt.Sprintf("got %s %q %d", in.Intent, in.Restaurant, in.CloseInMinutes)
 			}
@@ -83,7 +83,7 @@ func main() {
 			}
 			return ""
 		}},
-		{"@orderbot I'm marven", "", func(in api.Interpretation) string {
+		{"@OrderQ I'm marven", "", func(in api.Interpretation) string {
 			if in.Intent != api.IntentIdentity || in.Identity == "" {
 				return fmt.Sprintf("got %s %q", in.Intent, in.Identity)
 			}
@@ -99,7 +99,7 @@ func main() {
 	}
 	failed := 0
 	for _, s := range samples {
-		c := api.Context{BotUsername: "orderbot", Message: s.text, KnownRestaurants: []string{"Lamada"}}
+		c := api.Context{BotUsername: api.Name, Message: s.text, KnownRestaurants: []string{"Lamada"}}
 		if s.status != "" {
 			c.Orders = []api.OrderContext{{Ref: "Lamada", Status: s.status, Lines: lines}}
 		}

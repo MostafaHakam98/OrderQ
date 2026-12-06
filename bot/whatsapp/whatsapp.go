@@ -31,8 +31,8 @@ import (
 )
 
 // name is how the bot refers to itself in text sent to the api, so a
-// mention like "@201001234567" reads as "@orderbot".
-const name = "orderbot"
+// mention like "@201001234567" reads as "@OrderQ".
+const name = api.Name
 
 const memory = 5000 // how many recent messages to remember (for reactions and photos)
 
@@ -159,8 +159,8 @@ func (c *Client) self() []string {
 }
 
 func (c *Client) dispatch(ctx context.Context, e *events.Message, h api.Handler) {
-	if e.Info.IsFromMe {
-		return
+	if e.Info.IsFromMe || !e.Info.IsGroup && !isPerson(e.Info.Chat) {
+		return // status updates, channels, broadcast lists
 	}
 	in, reactions := c.convert(e)
 	for _, r := range reactions {
@@ -169,6 +169,11 @@ func (c *Client) dispatch(ctx context.Context, e *events.Message, h api.Handler)
 	if in != nil {
 		h.HandleMessage(ctx, *in)
 	}
+}
+
+// isPerson says whether chat is a one-to-one chat with someone.
+func isPerson(chat types.JID) bool {
+	return chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer
 }
 
 // convert turns a WhatsApp message into an api message, or into reaction
@@ -241,7 +246,7 @@ func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
 			}
 		}
 	}
-	for _, u := range self { // "@201001234567" -> "@orderbot" for the LLM
+	for _, u := range self { // "@201001234567" -> "@OrderQ" for the LLM
 		out.Text = strings.ReplaceAll(out.Text, "@"+u, "@"+name)
 	}
 	return out, nil

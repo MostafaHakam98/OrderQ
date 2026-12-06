@@ -19,7 +19,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Parsing | **Plain code first, LLM only for what it doesn't know.** List lines whose item phrase was seen earlier in the order, or learned from past receipts, are read without the LLM; only new lines go to it. The LLM only *extracts*; plain code does merging, ownership and the split. Goal: LLM calls shrink toward zero as aliases build up |
 | Commands | **None.** No prefix; the bot works out intent from plain language |
 | What reaches Gemini | Messages that mention or reply to the bot; unknown lines of a list; free text while an order is open or waiting for prices **only if it looks like an order** (a number, an order word like add/remove/zawed/shil, or a word from a known item); and one call per receipt photo. Plain chatter is never sent. Payment is a reaction (no LLM) |
-| Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@orderbot order from Lamada, 30 min"). The sender is the initiator |
+| Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@OrderQ order from Lamada, 30 min"). The sender is the initiator |
 | Auto-close | At the cutoff in the list header (or a time given when opening). Orders opened without a cutoff close after a **configured default** (`DEFAULT_CUTOFF_MINUTES`, default 30 min); nothing is learned. Empty orders are cancelled instead |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
 | Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too; otherwise the bot asks which order (see P1) |
@@ -95,7 +95,7 @@ can read messages while an order is open.
     works there, then hourly.
   - A reaction on the split marks paid the line owner that matches the reacting account.
   - Rare fallback (Arabic-script display name, two members with the same first name):
-    the person says "@orderbot I'm marven" once; that link is stored and never expires.
+    the person says "@OrderQ I'm marven" once; that link is stored and never expires.
 - **P6 — "No rounding" in practice.** EGP's smallest unit is the piaster (0.01), so
   amounts are shown with 2 decimals (e.g. `83.37 EGP`). Leftover piasters from the
   division go to the largest shares, so the amounts add up exactly to the receipt total.
@@ -106,7 +106,7 @@ can read messages while an order is open.
 
 | Intent | Example | Who | Bot output |
 |---|---|---|---|
-| open order | "@orderbot order from Lamada, close in 30 min" | anyone | 👍 |
+| open order | "@OrderQ order from Lamada, close in 30 min" | anyone | 👍 |
 | order items (full list) | `Lamada order:` + lines | anyone | 👍 / 👀 / 🤔 |
 | order items (changes) | "add 1 pepsi for me", "remove my fries" | anyone | 👍 / 🤔 |
 | none (chatter) | "who's coming tomorrow?" | — | nothing |
@@ -115,7 +115,7 @@ can read messages while an order is open.
 | rename / merge lines | "1 and 3 are the same" | initiator | 👍 |
 | set prices | "1 is 85, 2 is 15, sauces 10 each" | initiator | 👍 |
 | set total | "total 612, delivery 25" | initiator | split message |
-| identity | "@orderbot I'm marven" | anyone | 👍 |
+| identity | "@OrderQ I'm marven" | anyone | 👍 |
 
 Paying is **not** an intent: it is the paid-emoji reaction on the split message, handled
 in code without the LLM.
@@ -125,7 +125,7 @@ in code without the LLM.
 ## 5. Flow
 
 ```
-"@orderbot order from Lamada, 30 min"  ─▶ 👍   (order open; group messages now go to the LLM)
+"@OrderQ order from Lamada, 30 min"  ─▶ 👍   (order open; group messages now go to the LLM)
   lists / free text                    ─▶ merged, 👍 / 👀 / 🤔 per message
   chatter                              ─▶ ignored
 "close it" (initiator) or timer        ─▶ group message:

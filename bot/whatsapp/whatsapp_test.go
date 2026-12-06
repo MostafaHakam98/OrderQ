@@ -59,7 +59,7 @@ func TestConvertMessages(t *testing.T) {
 			Participant:  proto.String("201000000000@s.whatsapp.net"),
 		},
 	}}))
-	if !m.MentionsBot || !m.ReplyToBot || m.ReplyToMsgID != "B7" || m.Text != "@orderbot order from Lamada" {
+	if !m.MentionsBot || !m.ReplyToBot || m.ReplyToMsgID != "B7" || m.Text != "@OrderQ order from Lamada" {
 		t.Fatalf("mention: %+v", m)
 	}
 

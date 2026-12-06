@@ -93,7 +93,7 @@ Expect: nothing at all: no reaction, no `interpreted`.
 as islam: order from lamada in an hour
 ```
 
-Expect: 🤔. Reply `?` to that message. Expect: *To start an order, mention me ("@orderbot
+Expect: 🤔. Reply `?` to that message. Expect: *To start an order, mention me ("@OrderQ
 order from Lamada") or send the list ("Lamada order:" and the items below it).*
 
 **5. Islam does it properly.**

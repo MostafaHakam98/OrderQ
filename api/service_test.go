@@ -110,6 +110,9 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	if err := st.MarkIntroduced("g"); err != nil { // most tests don't want the intro
+		t.Fatal(err)
+	}
 	loc, _ := time.LoadLocation("Africa/Cairo")
 	h := &harness{t: t, msg: newFakeMessenger(), llm: &fakeLLM{}, st: st,
 		now: time.Date(2026, 12, 3, 12, 0, 0, 0, loc)}

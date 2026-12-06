@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# order-bot
+# OrderQ
 
 A group-chat bot that collects a food order, posts one combined list for the person
 ordering, and splits the receipt between everyone. It has no commands: it understands
@@ -63,11 +63,21 @@ unofficial, so **use a spare number**, not your personal one.
    number instead**, and enter the code (within about 2 minutes; restart for a new code).
 4. The log says `whatsapp linked`, then `started`. The session is saved in the `data` volume,
    so later restarts don't need the code.
-5. Add the bot's number to the group. No admin rights needed.
+5. Set the bot account's WhatsApp profile name to **OrderQ**, so people find it as `@OrderQ`
+   when they mention it.
+6. Add the bot's number to the group. No admin rights needed.
 
 Data lives in the `data` Docker volume (SQLite files).
 
 ## Use it
+
+The first time OrderQ sees a message in a group, it introduces itself once:
+
+> 👋 I'm OrderQ. To start an order, mention me: "@OrderQ order from Costa, close in 30 min".
+> I'll combine everyone's items, split the receipt, and remind whoever still owes. Message
+> me privately for help.
+
+Any private message gets a short help text listing what's below.
 
 | You say | Bot |
 |---|---|

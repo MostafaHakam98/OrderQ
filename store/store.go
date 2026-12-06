@@ -1,8 +1,8 @@
 // Package store keeps the bot's data in one SQLite file.
 //
 // Orders and Instapay requests are stored as JSON blobs and deleted by the
-// bot (see docs/data-retention.md). Restaurants, items, aliases, name links
-// and payment links are kept. Keys are made by the caller: the store keeps
+// bot (see docs/data-retention.md). Restaurants, items, aliases, name links,
+// payment links and the groups the bot introduced itself in are kept. Keys are made by the caller: the store keeps
 // and matches them as given.
 package store
 
@@ -142,6 +142,17 @@ func (s *Store) DeletePayLink(chatID, accountID string) error {
 // PayLinks returns account id -> payment link for a chat.
 func (s *Store) PayLinks(chatID string) (map[string]string, error) {
 	return s.pairs(`SELECT account_id, link FROM pay_links WHERE chat_id = ?`, chatID)
+}
+
+// Introduced lists the chats the bot has introduced itself in.
+func (s *Store) Introduced() ([]string, error) {
+	return s.strings(`SELECT chat_id FROM introduced`)
+}
+
+// MarkIntroduced records that the bot introduced itself in a chat.
+func (s *Store) MarkIntroduced(chatID string) error {
+	_, err := s.db.Exec(`INSERT INTO introduced(chat_id, at) VALUES(?, ?) ON CONFLICT DO NOTHING`, chatID, time.Now().Unix())
+	return err
 }
 
 func (s *Store) insert(q string, args ...any) (int64, error) {
