@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestDevFlow runs docs/test-flow.md with the LLM's answers faked, as one
+// TestDevFlow runs the Lamada part of docs/test-flow.md with the LLM's answers faked, as one
 // real account playing everyone through "as <name>:".
 func TestDevFlow(t *testing.T) {
 	h := newHarness(t)
