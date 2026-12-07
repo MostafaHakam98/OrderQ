@@ -2,6 +2,7 @@ package api
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -102,6 +103,33 @@ func TestLineShares(t *testing.T) {
 	got = lineShares(l, big.NewRat(1000, 1))
 	if got[0].Cmp(big.NewRat(3000, 1)) != 0 || got[1].Cmp(big.NewRat(1000, 1)) != 0 || got[2].Cmp(big.NewRat(1000, 1)) != 0 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// "remove 3 corto" cuts a line to 2 but leaves amged's count of 3. The split
+// must not go out: it would charge amged for 3 and take the extra off nada's
+// unrelated share.
+func TestNoSplitWhenNamesCountMoreThanTheLine(t *testing.T) {
+	h := newHarness(t)
+	h.open(islam)
+	h.say(islam, list([]ItemLine{
+		{Item: "corto", Qty: 5, Names: []NameQty{{Name: "amged", Qty: 3}, {Name: "islam"}, {Name: "omar"}}},
+		{Item: "pan swiss", Qty: 1, Names: names("nada")},
+	}))
+	h.say(islam, changes(Op{Op: OpRemove, Item: "corto", Qty: 3}))
+	o := h.b.orders[0]
+	if o.Lines[0].Qty != 2 {
+		t.Fatalf("corto qty %d, want 2", o.Lines[0].Qty)
+	}
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	h.say(islam, &Interpretation{Intent: IntentSetPrices, Confident: true,
+		Prices: []Price{{Line: 1, UnitPrice: 10}, {Line: 2, UnitPrice: 20}}})
+	id := h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Total: 40})
+	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed || len(o.Shares) != 0 {
+		t.Fatalf("split posted: status %s, shares %d", o.Status, len(o.Shares))
+	}
+	if why := h.why(id); !strings.Contains(why, "corto has 2, but its names (amged 3, islam, omar) count more") {
+		t.Fatalf("reason: %s", why)
 	}
 }
 

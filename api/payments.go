@@ -63,7 +63,18 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 			p.own.Add(p.own, new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1)))
 			continue
 		}
-		for i, part := range lineShares(l, unit) {
+		// The names must pay exactly the line's cost: counts that add up to
+		// more than its qty ("amged 3, islam" on a line cut to 2) would
+		// charge more, and the excess would come off everyone's fees.
+		parts := lineShares(l, unit)
+		paid := new(big.Rat)
+		for _, part := range parts {
+			paid.Add(paid, part)
+		}
+		if paid.Cmp(new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1))) != 0 {
+			return nil, fmt.Errorf("%s has %d, but its names (%s) count more", l.Item, l.Qty, l.who())
+		}
+		for i, part := range parts {
 			n := l.Names[i]
 			id := resolve(n.Name)
 			p := get(personKey(id, n.Name), n.Name, id)
