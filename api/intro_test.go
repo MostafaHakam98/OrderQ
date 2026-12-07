@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// The bot introduces itself only when mentioned and asked, never on its own,
-// and asking doesn't go to the LLM.
+// The bot introduces itself only for "@OrderQ introduce yourself", never on
+// its own, and that doesn't go to the LLM.
 func TestIntroducesItselfWhenAsked(t *testing.T) {
 	h := newHarness(t)
 	intros := func() int {
@@ -18,15 +18,23 @@ func TestIntroducesItselfWhenAsked(t *testing.T) {
 		}
 		return n
 	}
-	h.say(ali, nil, text("hi all"))
-	h.say(ali, nil, text("welcome omar"))
+	h.say(ali, nil, text("introduce yourself"))
+	h.say(ali, nil, text("@OrderQ welcome"), mention)
+	h.say(ali, nil, text("@OrderQ introduce yourself to the group"), mention)
 	if intros() != 0 {
-		t.Fatalf("intro without being asked: %v", h.msg.sent)
+		t.Fatalf("intro without the exact request: %v", h.msg.sent)
 	}
+	llmCalls := len(h.llm.calls)
 	h.say(ali, nil, text("@201000000000 introduce yourself"), mention)
-	h.say(omar, nil, text("@OrderQ Welcome!"), mention)
-	if intros() != 2 || len(h.llm.calls) != 0 {
-		t.Fatalf("%d intros, %d llm calls", intros(), len(h.llm.calls))
+	h.say(omar, nil, text("@OrderQ Introduce yourself!"), mention)
+	if intros() != 2 || len(h.llm.calls) != llmCalls {
+		t.Fatalf("%d intros, %d llm calls", intros(), len(h.llm.calls)-llmCalls)
+	}
+	// A place named Welcome is an order.
+	h.say(ali, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Welcome Cafe"},
+		text("@OrderQ order from Welcome Cafe"), mention)
+	if intros() != 2 || len(h.b.orders) != 1 || h.b.orders[0].Restaurant != "Welcome Cafe" {
+		t.Fatalf("%d intros, %d orders", intros(), len(h.b.orders))
 	}
 }
 

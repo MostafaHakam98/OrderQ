@@ -27,12 +27,8 @@ func (svc *Service) helpText() string {
 🔒 closes it, 👍 on the split means paid.`, Name, svc.username)
 }
 
-// introWords, in a message mentioning the bot, ask it to introduce itself:
-// "@OrderQ introduce yourself", "@OrderQ welcome".
-var introWords = map[string]bool{"introduce": true, "intro": true, "introduction": true, "welcome": true}
-
-// handleIntroRequest posts the intro when m mentions the bot and asks for
-// it. It reports whether it handled m.
+// handleIntroRequest posts the intro when m is exactly "@OrderQ introduce
+// yourself". It reports whether it handled m.
 func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 	if !m.MentionsBot || m.ImageID != "" {
 		return false
@@ -43,14 +39,12 @@ func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 			words = append(words, w)
 		}
 	}
-	for _, w := range strings.Fields(phraseKey(strings.Join(words, " "))) {
-		if introWords[w] {
-			svc.log.Info("introduced")
-			svc.send(ctx, m.ChatID, svc.introText())
-			return true
-		}
+	if phraseKey(strings.Join(words, " ")) != "introduce yourself" {
+		return false
 	}
-	return false
+	svc.log.Info("introduced")
+	svc.send(ctx, m.ChatID, svc.introText())
+	return true
 }
 
 // help answers a private message with what the bot does.

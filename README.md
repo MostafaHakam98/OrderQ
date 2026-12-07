@@ -79,7 +79,7 @@ Data lives in the `data` Docker volume (SQLite files).
 
 ## Use it
 
-Mention OrderQ and ask it to introduce itself ("@OrderQ introduce yourself" or "@OrderQ welcome") and it posts:
+Send "@OrderQ introduce yourself" in a group and it posts:
 
 > 👋 I'm OrderQ. I combine everyone's items, split the receipt, and remind whoever still owes.
 >
