@@ -110,3 +110,65 @@ func TestInstapayRequestWithLink(t *testing.T) {
 		t.Fatalf("reminders: %+v", rems)
 	}
 }
+
+// receiptOrder opens a Lamada order by Islam with Ali's pepsi and Islam's
+// falafel, closes it, and gets the receipt ready.
+func (h *harness) receiptOrder() *Order {
+	h.open(islam)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "falafel"}}})
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	o := h.b.orders[0]
+	if o.Status != StatusClosed || len(o.Lines) != 2 {
+		h.t.Fatalf("order: %s, %d lines", o.Status, len(o.Lines))
+	}
+	h.llm.receipt = Receipt{IsReceipt: true, Total: 50,
+		Items:      []ReceiptItem{{"Pepsi", "", 1, 20}, {"Falafel", "", 1, 30}},
+		Candidates: []Candidate{{1, 1, true}, {2, 2, true}}}
+	return o
+}
+
+// A receipt captioned with a new link: the receipt is read and the link
+// saved as the sender's.
+func TestReceiptWithOwnLink(t *testing.T) {
+	h := newHarness(t)
+	o := h.receiptOrder()
+	link := "https://ipn.eg/S/youssef.ouf99/instapay/7kwau3"
+	photo := h.say(islam, nil, text(ouf), func(m *Message) { m.ImageID = "jpeg" })
+	if o.Status != StatusSplit || h.msg.reactions[photo] != ReactOK {
+		t.Fatalf("receipt not applied: %s, reaction %q", o.Status, h.msg.reactions[photo])
+	}
+	if links, _ := h.st.PayLinks("g"); links[islam.ID] != link {
+		t.Fatalf("link not saved: %v", links)
+	}
+	if o.InitiatorID != islam.ID || !strings.Contains(h.msg.edits[o.SplitMsgID]+h.lastSent().text, "Pay Islam Ahmed here: "+link) {
+		t.Fatalf("split:\n%s", h.lastSent().text)
+	}
+}
+
+// A receipt captioned with someone else's saved link: they ordered, so they
+// become the initiator and get paid; the link stays theirs.
+func TestReceiptWithSomeoneElsesLink(t *testing.T) {
+	h := newHarness(t)
+	h.say(ali, nil, text(ouf))
+	o := h.receiptOrder()
+	link := "https://ipn.eg/S/youssef.ouf99/instapay/7kwau3"
+	photo := h.say(islam, nil, text("receipt "+link), func(m *Message) { m.ImageID = "jpeg" })
+	if o.Status != StatusSplit || h.msg.reactions[photo] != ReactOK {
+		t.Fatalf("receipt not applied: %s, reaction %q", o.Status, h.msg.reactions[photo])
+	}
+	if links, _ := h.st.PayLinks("g"); links[ali.ID] != link || links[islam.ID] != "" {
+		t.Fatalf("links: %v", links)
+	}
+	split := h.lastSent().text
+	if o.InitiatorID != ali.ID || !strings.Contains(split, "Pay Ali here: "+link) ||
+		!strings.Contains(split, "✓ Ali: 20.00 (paid)") || !strings.Contains(split, "• Islam Ahmed: 30.00") {
+		t.Fatalf("initiator %s, split:\n%s", o.InitiatorID, split)
+	}
+
+	// Kept across a restart.
+	h.restart()
+	if h.b.orders[0].InitiatorID != ali.ID {
+		t.Fatal("initiator change not saved")
+	}
+}

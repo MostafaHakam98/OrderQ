@@ -128,6 +128,9 @@ type Message struct {
 	// quiet: a message nobody addressed to the bot, read only because it
 	// reads every message. Nothing that goes wrong with it is shown.
 	quiet bool
+	// payee: a receipt photo came with this person's payment link, so they
+	// paid the restaurant and are paid in place of the initiator.
+	payee *Member
 }
 
 // Reaction is a reaction added to or removed from a message.

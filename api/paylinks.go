@@ -30,7 +30,8 @@ func findPayLink(text string) string {
 // The link belongs to the sender, or to the person the message mentions
 // ("@ouf's link: …"). It reports whether it handled m; a message that is also
 // an Instapay request ("Instapay 50 https://ipn.eg/…") is left for that, after
-// the link is saved, and then gets the 💳 too.
+// the link is saved, and then gets the 💳 too. A photo with a link is a
+// receipt as well (receiptWithLink).
 func (svc *Service) handlePayLink(ctx context.Context, m Message) bool {
 	if forgetLinkRe.MatchString(m.Text) {
 		if err := svc.st.DeletePayLink(m.ChatID, m.From.ID); err != nil {
@@ -46,23 +47,74 @@ func (svc *Service) handlePayLink(ctx context.Context, m Message) bool {
 	if link == "" {
 		return false
 	}
+	if m.ImageID != "" {
+		svc.receiptWithLink(ctx, m, link)
+		return true
+	}
+	if svc.savePayLink(ctx, m, link) {
+		svc.handleInstapay(ctx, m) // "Instapay 50 https://ipn.eg/…" is also a request
+		svc.react(ctx, m.ChatID, m.MsgID, ReactSaved)
+	}
+	return true
+}
+
+// receiptWithLink handles a photo captioned with a payment link: a receipt
+// with the link of whoever paid the restaurant. A link already saved as
+// someone else's names them: they ordered, so they become the order's
+// initiator and get paid. Otherwise the link is saved as the sender's (or the
+// mentioned person's), as without a photo. The photo is read as a receipt
+// either way.
+func (svc *Service) receiptWithLink(ctx context.Context, m Message, link string) {
+	if owner := svc.linkOwner(m.ChatID, link); owner != "" && owner != m.From.ID {
+		p := svc.member(m.ChatID, owner)
+		if p.Name == "" {
+			p.Name = linkHandle(link)
+		}
+		m.payee = &p
+		svc.log.Info("receipt with someone else's payment link", "account", owner)
+	} else if svc.savePayLink(ctx, m, link) {
+		svc.react(ctx, m.ChatID, m.MsgID, ReactSaved) // replaced by the receipt's reaction
+	}
+	svc.handleImage(ctx, m, nil)
+}
+
+// linkOwner is the account whose saved payment link in a chat is link, or "".
+func (svc *Service) linkOwner(chatID, link string) string {
+	for id, l := range svc.payLinks(chatID) {
+		if l == link {
+			return id
+		}
+	}
+	return ""
+}
+
+// linkHandle is the InstaPay handle in a payment link ("youssef_ouf").
+func linkHandle(link string) string {
+	if p := payLinkRe.FindStringSubmatch(link); p != nil {
+		return p[1]
+	}
+	return ""
+}
+
+// savePayLink saves link as the sender's, or as the person m mentions ("@ouf's
+// link: …"), and shows it on their splits. It reports whether it saved it;
+// if not, m was told why.
+func (svc *Service) savePayLink(ctx context.Context, m Message, link string) bool {
 	owner := m.From
 	if p, ok := svc.mentioned(m); ok {
 		if p.ID == "" {
 			svc.fail(ctx, m, "I don't know who @"+p.Username+" is yet, so I didn't save the link. They can send it themselves.")
-			return true
+			return false
 		}
 		owner = p
 	}
 	if err := svc.st.SavePayLink(m.ChatID, owner.ID, link); err != nil {
 		svc.log.Error("store: save payment link failed", "impact", "link not saved", "err", err)
 		svc.fail(ctx, m, "I couldn't save that link. Please send it again.")
-		return true
+		return false
 	}
 	svc.log.Info("payment link saved", "account", owner.ID, "for_sender", owner.ID == m.From.ID)
 	svc.refreshSplits(ctx, m.ChatID, owner.ID)
-	svc.handleInstapay(ctx, m) // "Instapay 50 https://ipn.eg/…" is also a request
-	svc.react(ctx, m.ChatID, m.MsgID, ReactSaved)
 	return true
 }
 

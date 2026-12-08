@@ -152,7 +152,9 @@ too. Orders are deleted 2 days after everyone has paid ([data retention](docs/da
 own "Click the link to send money to …" text), the bot saves it as theirs (or as the
 mentioned person's) and reacts 💳. It then shows the link on their splits and in reminders
 when they are owed money. A new link replaces the old one, and "forget my link" deletes it
-([data retention](docs/data-retention.md#payment-links)).
+([data retention](docs/data-retention.md#payment-links)). A receipt photo with a link in its
+caption does both: the receipt is read and the link saved. If the link is already someone
+else's, that person ordered: they become the order's initiator, and everyone pays them.
 
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay

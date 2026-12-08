@@ -66,6 +66,11 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		svc.log.Info("receipt from another restaurant, ignored", "order", o.ref())
 		return
 	}
+	if p := m.payee; p != nil && p.ID != o.InitiatorID {
+		svc.log.Info("initiator changed: receipt came with their payment link", "order", o.ref(), "from", o.InitiatorID, "to", p.ID)
+		o.InitiatorID, o.InitiatorName = p.ID, p.Name
+		svc.save(o)
+	}
 	svc.applyReceipt(ctx, m, o, r, lines, false)
 }
 
