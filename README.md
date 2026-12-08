@@ -79,6 +79,43 @@ unofficial, so **use a spare number**, not your personal one.
 
 Data lives in the `data` Docker volume (SQLite files).
 
+### OrderQ as the manager's view (optional)
+
+The bot is the interface for the people ordering; an
+[OrderQ](https://github.com/MostafaHakam98/OrderQ) server can be the interface for managers:
+every order, who owes what, who paid, and the prices learned from receipts, in OrderQ's web
+UI and reports. Nothing changes in the chat. The bot's own database stays the source of
+truth, OrderQ gets each change in the background, and if OrderQ is down the bot works as
+before and catches up later.
+
+1. In OrderQ, make an account with the **admin** role for the bot (only admins can add
+   users), e.g. in `python manage.py shell`.
+2. In `.env`: `ORDERQ_URL=` OrderQ's API root (`http://<host>:19992/api`),
+   `ORDERQ_USERNAME=` and `ORDERQ_PASSWORD=` that account.
+3. Restart. The log says `mirroring to OrderQ`. If a setting is wrong it says
+   `not mirroring to OrderQ: bad setting` instead, and the bot runs without OrderQ.
+
+OrderQ then has each restaurant with a "Learned from receipts" menu holding the prices the
+bot learned, and an order per bot order, private and collected by the bot's account (OrderQ
+managers and admins see them all): OPEN while it's collecting or waiting for prices; once
+split, each person's items, the fees and a payment per share (ORDERED); CLOSED when everyone
+paid. Orders the bot cancels or deletes are deleted from OrderQ too.
+
+**Payments both ways.** A payment marked paid (or unpaid) in OrderQ is marked in the chat
+within about 20 seconds, as if that person had reacted 👍: the split message updates and
+reminders stop for them. In OrderQ's UI the "mark paid" button is there for the bot's account
+(the collector of every mirrored order) and for the payer themselves. The initiator's share
+always stays paid, so unmarking it in OrderQ is undone.
+
+**People.** On WhatsApp, someone whose number is the phone number on an OrderQ user's profile
+is that user: put each person's WhatsApp number on their profile (`+20 100 123 4567`,
+`0100 123 4567` and `201001234567` all work) and their items and payments land on their own
+account. The numbers are compared inside the bot; it never sends one to OrderQ. Everyone
+else (an unknown or hidden number, Telegram, a name written in a list) is an anonymous OrderQ
+user with their display name and a hashed username. A number added to a profile later
+counts from that person's next order (or the next change to a split they're on). Details:
+[orderq/orderq.go](orderq/orderq.go).
+
 ## Use it
 
 Send "@OrderQ introduce yourself" in a group and it posts:

@@ -82,6 +82,15 @@ ordered what.
   model's address is on this machine or the local network.
 - **WhatsApp login.** The WhatsApp session is kept in `WHATSAPP_DB`
   (`/data/whatsapp.db`) until you unlink the device.
+- **OrderQ** (only with `ORDERQ_URL`) gets a copy of each order: restaurant, cutoff, and
+  once split each person's items, amounts and whether they paid. People whose WhatsApp
+  number is on an OrderQ profile are that OrderQ user (the bot reads the profiles and
+  compares numbers itself). Everyone else is a user with their display name (or the name
+  written in the order) and a hashed username. The bot never sends OrderQ a phone number
+  or chat id. The copy is deleted when the bot deletes the order or cancels
+  it. Kept there permanently: restaurants, the learned item prices, and those users.
+  The `orderq_orders` table remembers which OrderQ order mirrors which order, and goes
+  with it.
 - **Logs** record chat, message and account IDs, restaurant names, what the bot did
   (intents, counts of lines and shares), errors, and why it didn't apply a message (its own
   🤔 explanation, which can name an item or a person). They contain no message text or

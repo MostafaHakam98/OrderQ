@@ -43,6 +43,9 @@ To follow one message, filter by its `msg=`. To follow one order, filter by `ord
 | `WARN not applied` with the same `why` many times | Users keep hitting the same wall. Could be a confusing rule or a bug. |
 | `WARN model busy, retrying` | Normal now and then. Constant retries mean the model (Gemini) is having an outage. |
 | `WARN whatsapp disconnected` without `whatsapp connected` after it | The bot is offline. |
+| `ERROR not mirroring to OrderQ: bad setting` | `ORDERQ_URL`, `ORDERQ_USERNAME` or `ORDERQ_PASSWORD` is malformed or missing. The bot runs without OrderQ; fix `.env` and restart. |
+| `WARN orderq: order not mirrored` (or `prices not mirrored`) without `orderq: mirror caught up` after it | OrderQ is down or refuses the bot's account (`ORDERQ_URL`). The chat isn't affected. OrderQ shows older copies and is retried every minute; later failures are logged at `DEBUG` only. |
+| `WARN orderq: payment marked in OrderQ not applied` | A payment was changed in OrderQ for an order the bot no longer has split (deleted, or changed meanwhile). OrderQ and the chat disagree until the order changes again. |
 | `ERROR whatsapp logged out` | The bot was unlinked. Delete the session and link it again. |
 
 Lines with `src=whatsapp/…` come from the WhatsApp library itself.

@@ -19,6 +19,10 @@
 //	                        payment reminder now (never in real groups)
 //	LOG_LEVEL               debug, info (default), warn or error
 //	LOG_COLOR               1 = colored logs, 0 = plain (default: colored on a terminal)
+//	ORDERQ_URL              optional: also mirror orders and learned prices to this OrderQ
+//	                        server's API root (http://host:8000/api); see package orderq
+//	ORDERQ_USERNAME         an OrderQ admin account for the bot (with ORDERQ_URL)
+//	ORDERQ_PASSWORD
 //
 // Logs: see docs/logging.md.
 package main
@@ -40,6 +44,7 @@ import (
 	"orderbot/bot"
 	"orderbot/logx"
 	"orderbot/model"
+	"orderbot/orderq"
 	"orderbot/store"
 )
 
@@ -111,10 +116,30 @@ func run(log *slog.Logger, loc *time.Location) error {
 		return fmt.Errorf("open %s: %w", dbPath, err)
 	}
 	defer st.Close()
-	service, err := api.New(api.Config{Chat: platform, Model: llm.Model, Store: st, BotUsername: name, Location: loc,
+	var storage api.Store = st
+	var mirror *orderq.Store
+	if u := os.Getenv("ORDERQ_URL"); u != "" {
+		cfg := orderq.Config{URL: u, Username: os.Getenv("ORDERQ_USERNAME"), Password: os.Getenv("ORDERQ_PASSWORD"), Log: log}
+		if p, ok := platform.(orderq.Phones); ok {
+			cfg.Phones = p // people are matched to OrderQ users by phone number
+		}
+		// OrderQ is optional: a bad setting leaves the bot working without it.
+		if mirror, err = orderq.New(st, cfg); err != nil {
+			log.Error("not mirroring to OrderQ: bad setting", "impact", "OrderQ gets no changes; the bot works without it",
+				"fix", "check ORDERQ_URL, ORDERQ_USERNAME and ORDERQ_PASSWORD in .env, then restart", "err", err)
+		} else {
+			storage = mirror
+			log.Info("mirroring to OrderQ", "url", u, "as", os.Getenv("ORDERQ_USERNAME"))
+		}
+	}
+	service, err := api.New(api.Config{Chat: platform, Model: llm.Model, Store: storage, BotUsername: name, Location: loc,
 		Log: log, DevImpersonate: dev, ReadAll: readAll, DefaultCutoff: cutoff})
 	if err != nil {
 		return err
+	}
+	if mirror != nil {
+		mirror.ReadPayments(service) // payments marked in OrderQ show in the chat
+		go mirror.Run(ctx)
 	}
 	if readAll {
 		log.Info("reading every group message", "model", llm.Name)

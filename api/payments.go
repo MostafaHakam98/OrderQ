@@ -38,6 +38,7 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 	type person struct {
 		share *Share
 		own   *big.Rat
+		items map[string]*ShareItem // norm(item) ->
 	}
 	var people []*person
 	byKey := map[string]*person{}
@@ -45,13 +46,24 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 		if p, ok := byKey[key]; ok {
 			return p
 		}
-		p := &person{share: &Share{Key: key, Name: name}, own: new(big.Rat)}
+		p := &person{share: &Share{Key: key, Name: name}, own: new(big.Rat), items: map[string]*ShareItem{}}
 		if account != "" {
 			o.claim(p.share, svc.member(o.ChatID, account))
 		}
 		byKey[key] = p
 		people = append(people, p)
 		return p
+	}
+	add := func(p *person, item string, units, cost *big.Rat) {
+		p.own.Add(p.own, cost)
+		it, ok := p.items[norm(item)]
+		if !ok {
+			it = &ShareItem{Item: item, Units: new(big.Rat), Cost: new(big.Rat)}
+			p.items[norm(item)] = it
+			p.share.Items = append(p.share.Items, it)
+		}
+		it.Units.Add(it.Units, units)
+		it.Cost.Add(it.Cost, cost)
 	}
 	for _, l := range o.Lines {
 		unit, ok := o.Prices[norm(l.Item)]
@@ -60,7 +72,8 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 		}
 		if len(l.Names) == 0 {
 			p := get(personKey(l.OwnerID, l.OwnerName), l.OwnerName, l.OwnerID)
-			p.own.Add(p.own, new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1)))
+			units := big.NewRat(int64(l.Qty), 1)
+			add(p, l.Item, units, new(big.Rat).Mul(unit, units))
 			continue
 		}
 		// The names must pay exactly the line's cost: counts that add up to
@@ -74,11 +87,12 @@ func (svc *Service) computeShares(o *Order) ([]*Share, error) {
 		if paid.Cmp(new(big.Rat).Mul(unit, big.NewRat(int64(l.Qty), 1))) != 0 {
 			return nil, fmt.Errorf("%s has %d, but its names (%s) count more", l.Item, l.Qty, l.who())
 		}
+		units := lineShares(l, big.NewRat(1, 1))
 		for i, part := range parts {
 			n := l.Names[i]
 			id := resolve(n.Name)
 			p := get(personKey(id, n.Name), n.Name, id)
-			p.own.Add(p.own, part)
+			add(p, l.Item, units[i], part)
 		}
 	}
 	own := make([]*big.Rat, len(people))
@@ -202,6 +216,33 @@ func (svc *Service) claim(ctx context.Context, o *Order, s *Share, m Member) {
 	if s.Paid != wasPaid {
 		svc.showSplit(ctx, o, "split message shows old payments")
 	}
+}
+
+// SetPaid marks the share with key shareKey of order orderID paid or unpaid
+// from outside the chat (a manager in OrderQ), as a 👍 would: the split
+// message is updated and reminders follow. It returns whether the share is
+// paid now, which differs from paid when the bot keeps it (the initiator's
+// share stays paid).
+func (svc *Service) SetPaid(ctx context.Context, orderID int64, shareKey string, paid bool, via string) (bool, error) {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	defer svc.scope("payment", "via", via)()
+	for _, o := range svc.orders {
+		if o.ID != orderID {
+			continue
+		}
+		if o.Status != StatusSplit {
+			return false, fmt.Errorf("order %s is %s, not split", o.ref(), o.Status)
+		}
+		for _, s := range o.Shares {
+			if s.Key == shareKey {
+				svc.setPaid(ctx, o, []*Share{s}, paid, via)
+				return s.Paid, nil
+			}
+		}
+		return false, fmt.Errorf("order %s has no share %s", o.ref(), shareKey)
+	}
+	return false, fmt.Errorf("no order %d", orderID)
 }
 
 // setPaid marks shares of o paid or unpaid and updates the split message.

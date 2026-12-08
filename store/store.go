@@ -2,7 +2,8 @@
 //
 // Orders and Instapay requests are stored as JSON blobs and deleted by the
 // bot (see docs/data-retention.md). Restaurants, items, aliases, name links,
-// payment links, and the tips it sent are kept. Keys are made by the caller: the store keeps
+// payment links, and the tips it sent are kept. What was mirrored to OrderQ
+// goes with its order. Keys are made by the caller: the store keeps
 // and matches them as given.
 package store
 
@@ -154,6 +155,23 @@ func (s *Store) MarkTip(accountID, tip string) error {
 	_, err := s.db.Exec(`INSERT INTO tips(account_id, tip, at) VALUES(?, ?, ?) ON CONFLICT DO NOTHING`,
 		accountID, tip, time.Now().Unix())
 	return err
+}
+
+// SaveOrderQ keeps what package orderq last sent to OrderQ for an order.
+func (s *Store) SaveOrderQ(orderID int64, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO orderq_orders(order_id, data) VALUES(?, ?)
+		ON CONFLICT(order_id) DO UPDATE SET data = excluded.data`, orderID, string(data))
+	return err
+}
+
+func (s *Store) DeleteOrderQ(orderID int64) error {
+	_, err := s.db.Exec(`DELETE FROM orderq_orders WHERE order_id = ?`, orderID)
+	return err
+}
+
+// LoadOrderQ returns what was sent to OrderQ, by order id.
+func (s *Store) LoadOrderQ() (map[int64][]byte, error) {
+	return s.blobs(`SELECT order_id, data FROM orderq_orders`)
 }
 
 func (s *Store) insert(q string, args ...any) (int64, error) {

@@ -4,6 +4,8 @@ package api
 // and the phrases a group uses for them. Lines it already knows are read
 // without the LLM.
 
+import "math/big"
+
 // menu is what the bot has learned about a restaurant from past orders.
 type menu struct {
 	items   []string          // official item names
@@ -103,8 +105,12 @@ func (svc *Service) activeItems(active []*Order) []string {
 func (svc *Service) learnFromPrices(o *Order) {
 	items := map[string]string{}
 	aliases := map[string]string{}
+	prices := map[string]*big.Rat{}
 	for _, c := range o.combined() {
 		items[c.key] = c.Item
+		if p, ok := o.Prices[c.key]; ok {
+			prices[c.Item] = p
+		}
 		for _, l := range c.lines {
 			if p := phraseKey(l.Original); p != "" && p != phraseKey(c.Item) {
 				aliases[p] = c.Item
@@ -114,6 +120,7 @@ func (svc *Service) learnFromPrices(o *Order) {
 	if err := svc.st.Learn(norm(o.Restaurant), o.Restaurant, items, aliases); err != nil {
 		svc.log.Error("store: learn items failed", "order", o.ref(), "impact", "item names not remembered", "err", err)
 	}
+	svc.learnPrices(o, prices)
 }
 
 // learnFromReceipt stores official item names and the phrases people used for
@@ -123,12 +130,16 @@ func (svc *Service) learnFromPrices(o *Order) {
 func (svc *Service) learnFromReceipt(o *Order, lines []*combinedLine, official map[string]string) {
 	items := map[string]string{}
 	learned := map[string]string{}
+	prices := map[string]*big.Rat{}
 	for _, c := range lines {
 		off, ok := official[c.key]
 		if !ok {
 			continue
 		}
 		items[norm(off)] = off
+		if p, ok := o.Prices[c.key]; ok {
+			prices[off] = p
+		}
 		phrases := map[string]bool{phraseKey(c.Item): true}
 		for _, l := range c.lines {
 			if l.Original != "" {
@@ -151,5 +162,17 @@ func (svc *Service) learnFromReceipt(o *Order, lines []*combinedLine, official m
 	}
 	if err := svc.st.Learn(norm(o.Restaurant), o.Restaurant, items, learned); err != nil {
 		svc.log.Error("store: learn from receipt failed", "order", o.ref(), "impact", "official names not remembered", "err", err)
+	}
+	svc.learnPrices(o, prices)
+}
+
+// learnPrices keeps the unit prices of learned items, if the store can.
+func (svc *Service) learnPrices(o *Order, prices map[string]*big.Rat) {
+	pl, ok := svc.st.(PriceLearner)
+	if !ok || len(prices) == 0 {
+		return
+	}
+	if err := pl.LearnPrices(o.Restaurant, prices); err != nil {
+		svc.log.Error("store: learn prices failed", "order", o.ref(), "impact", "item prices not remembered", "err", err)
 	}
 }

@@ -60,3 +60,10 @@ CREATE TABLE IF NOT EXISTS tips (
     at         INTEGER NOT NULL,
     PRIMARY KEY (account_id, tip)
 );
+
+-- Temporary, with the order: which OrderQ order mirrors each bot order, and
+-- what was last sent to it (see package orderq). Deleted with the mirror.
+CREATE TABLE IF NOT EXISTS orderq_orders (
+    order_id INTEGER PRIMARY KEY,
+    data     TEXT    NOT NULL
+);

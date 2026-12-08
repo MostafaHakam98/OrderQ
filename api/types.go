@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"math/big"
 	"time"
 )
 
@@ -44,6 +45,17 @@ type Share struct {
 	// Reminders are the payment reminders that listed this share as unpaid;
 	// a 👍 on one of them marks it paid.
 	Reminders []string `json:"reminders,omitempty"`
+	// Items is what the share pays for, before fees. Orders split before
+	// 2026-12-08 have none.
+	Items []*ShareItem `json:"items,omitempty"`
+}
+
+// ShareItem is one item of a share: how many units (a fraction when a line
+// is split between names) and what they cost, in piasters, both exact.
+type ShareItem struct {
+	Item  string   `json:"item"`
+	Units *big.Rat `json:"units"`
+	Cost  *big.Rat `json:"cost"`
 }
 
 // Order is a group order. It is stored as JSON.
@@ -195,4 +207,10 @@ type Store interface {
 	// Ordering tips sent to a person privately (see tips.go).
 	TipsSent(accountID string) ([]string, error)
 	MarkTip(accountID, tip string) error
+}
+
+// PriceLearner is optional for a Store: it also keeps the unit prices (exact,
+// in piasters) of the items Learn is given, by item name.
+type PriceLearner interface {
+	LearnPrices(restaurant string, prices map[string]*big.Rat) error
 }

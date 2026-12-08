@@ -322,6 +322,27 @@ func (c *Client) Members(ctx context.Context, chatID string) ([]api.Member, erro
 	return out, nil
 }
 
+// Phone is the phone number of an account, digits only with the country
+// code, or "" when WhatsApp hides it: the account is a LID whose number this
+// device hasn't learned.
+func (c *Client) Phone(ctx context.Context, accountID string) (string, error) {
+	j, err := types.ParseJID(accountID)
+	if err != nil {
+		return "", err
+	}
+	switch j.Server {
+	case types.DefaultUserServer:
+		return j.User, nil
+	case types.HiddenUserServer:
+		pn, err := c.cli.Store.LIDs.GetPNForLID(ctx, j.ToNonAD())
+		if err != nil {
+			return "", err
+		}
+		return pn.User, nil
+	}
+	return "", nil
+}
+
 // contactName is the best name the session store has for a participant,
 // looked up by each of their ids (a group may use LIDs or phone numbers).
 func (c *Client) contactName(ctx context.Context, p types.GroupParticipant) string {
