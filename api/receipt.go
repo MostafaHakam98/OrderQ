@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // handleImage treats a photo from someone in an order as that order's receipt.
@@ -19,10 +20,12 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		o, candidates = svc.receiptOrder(m)
 	}
 	if o == nil {
-		if len(candidates) > 1 {
-			svc.askWhichOrder(ctx, m, "photo", candidates, func(ctx context.Context, o *Order) { svc.handleImage(ctx, m, o) })
-		} else {
+		switch {
+		case len(candidates) <= 1:
 			svc.log.Debug("photo ignored: sender is in no active order")
+		case svc.isReceipt(ctx, m):
+			// Read again once an order is picked: matching needs its lines.
+			svc.askWhichOrder(ctx, m, "photo", candidates, func(ctx context.Context, o *Order) { svc.handleImage(ctx, m, o) })
 		}
 		return // otherwise not a receipt for any order we know: ignore the photo
 	}
@@ -106,6 +109,27 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 	svc.learnFromReceipt(o, lines, official)
 	svc.log.Info("receipt applied", "order", o.ref(), "notes", len(notes), "items_learned", len(official))
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
+}
+
+// isReceipt reads m's photo with no order, so "which order?" is only asked
+// about receipts: any other photo is ignored without a word.
+func (svc *Service) isReceipt(ctx context.Context, m Message) bool {
+	img, mime, err := svc.msg.FetchImage(ctx, m.ImageID)
+	if err != nil {
+		svc.log.Error("fetch photo failed", "impact", "receipt not read, sender saw 🤔", "err", err)
+		svc.fail(ctx, m, "I couldn't download that photo.")
+		return false
+	}
+	started := time.Now()
+	r, err := svc.llm.ReadReceipt(ctx, ReceiptContext{}, img, mime)
+	took := time.Since(started).Round(100 * time.Millisecond)
+	if err != nil {
+		svc.log.Error("llm: read receipt failed", "took", took, "impact", "receipt not read, sender saw 🤔", "err", err)
+		svc.fail(ctx, m, "I couldn't read the receipt (the language model is unavailable). Send it again in a bit.")
+		return false
+	}
+	svc.log.Info("photo read before asking which order", "is_receipt", r.IsReceipt, "took", took)
+	return r.IsReceipt
 }
 
 // receiptOrder finds the open or closed order a photo belongs to: the one

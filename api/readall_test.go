@@ -99,3 +99,58 @@ func TestWithoutReadAllChatterStaysOut(t *testing.T) {
 		t.Fatalf("calls %d, recent %+v", len(h.llm.calls), h.b.recent)
 	}
 }
+
+// Normal messages, with orders open, never get text back: the bot only
+// posts lists, summaries and splits for orders, errors and its intro.
+func TestNormalMessagesGetNoText(t *testing.T) {
+	for _, readAll := range []bool{true, false} {
+		h := newHarness(t)
+		h.config.ReadAll = readAll
+		h.restart()
+		h.open(ali)
+		h.say(omar, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Koshary"}, mention)
+		h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, OrderRef: "Lamada",
+			Ops: []Op{{Op: OpAdd, Item: "crispy zinger tortella", Qty: 1}}}, mention)
+		sent, edits := len(h.msg.sent), len(h.msg.edits)
+
+		for _, s := range []string{"ezayak", "3amlen eh ya gama3a?", "ok", "?", "Ordered", "😂😂", "ana gay kaman 10 da2aye2"} {
+			h.say(islam, nil, text(s)) // the model answers none
+		}
+		for _, in := range []*Interpretation{
+			{Intent: IntentOrderChanges, Confident: false, Ops: []Op{{Op: OpAdd, Item: "pepsi"}}}, // unsure
+			{Intent: IntentClose, Confident: true, OrderRef: "Lamada"},                            // not the initiator
+			{Intent: IntentSetTotal, Confident: true, OrderRef: "Lamada", Total: 100},             // not closed
+		} {
+			h.say(islam, in, text("add pepsi"))
+		}
+		h.say(islam, nil, func(m *Message) { m.Text, m.ImageID = "", "meme" }) // a photo that isn't a receipt
+
+		if len(h.msg.sent) != sent || len(h.msg.edits) != edits {
+			t.Fatalf("readAll=%v: sent %d, edited %d: %+v", readAll, len(h.msg.sent)-sent, len(h.msg.edits)-edits, h.msg.sent[sent:])
+		}
+	}
+}
+
+// A photo from someone in two orders is read before asking which order:
+// anything but a receipt is ignored, with no question and no 🤔.
+func TestPhotoThatIsNotAReceiptIsIgnored(t *testing.T) {
+	h := newHarness(t)
+	h.open(ali)
+	h.say(omar, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Koshary"}, mention)
+	for _, ref := range []string{"Lamada", "Koshary"} {
+		h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, OrderRef: ref,
+			Ops: []Op{{Op: OpAdd, Item: "pepsi", Qty: 1}}}, mention)
+	}
+	sent := len(h.msg.sent)
+
+	id := h.say(islam, nil, func(m *Message) { m.Text, m.ImageID = "", "meme" })
+	if len(h.msg.sent) != sent || h.msg.reactions[id] != "" || h.llm.receipts != 1 {
+		t.Fatalf("meme: sent %+v, reaction %q, read %d times", h.msg.sent[sent:], h.msg.reactions[id], h.llm.receipts)
+	}
+
+	h.llm.receipt = Receipt{IsReceipt: true}
+	h.say(islam, nil, func(m *Message) { m.Text, m.ImageID = "", "jpeg" }) // a receipt
+	if !strings.Contains(h.lastSent().text, "which order is this for?") {
+		t.Fatalf("receipt: no question, sent %+v", h.msg.sent[sent:])
+	}
+}

@@ -80,15 +80,15 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 		Candidates: []Candidate{{1, 1, true}}}
 	photo := h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
 	q = h.lastSent()
-	if !strings.Contains(q.text, "which order is this for?") || h.llm.receipts != 0 {
+	if !strings.Contains(q.text, "which order is this for?") || h.llm.receipts != 1 { // read once to see it's a receipt
 		t.Fatalf("photo question:\n%s", q.text)
 	}
 	h.say(islam, nil, replyTo(q.id), func(m *Message) { m.Text = "Costa" }) // a name is ambiguous here
-	if h.llm.receipts != 0 {
+	if h.llm.receipts != 1 {
 		t.Fatal("ambiguous name accepted")
 	}
 	h.say(islam, nil, replyTo(q.id), func(m *Message) { m.Text = "2" })
-	if h.llm.receipts != 1 || h.b.orders[1].Status != StatusSplit || h.msg.reactions[photo] != ReactOK {
+	if h.llm.receipts != 2 || h.b.orders[1].Status != StatusSplit || h.msg.reactions[photo] != ReactOK {
 		t.Fatalf("receipt not applied to order 2: status %s", h.b.orders[1].Status)
 	}
 	if !strings.HasSuffix(h.msg.edits[q.id], "→ Costa (Ali)") {
@@ -101,7 +101,7 @@ func TestAskWhichOrderForAListAndAPhoto(t *testing.T) {
 	// (The fake receipt doesn't match order 1, so it's 🤔; what matters is
 	// that it was read for order 1.)
 	photo = h.say(islam, nil, func(m *Message) { m.ImageID = "jpeg" })
-	if h.llm.receipts != 2 || h.msg.reactions[photo] != ReactHuh ||
+	if h.llm.receipts != 3 || h.msg.reactions[photo] != ReactHuh ||
 		!strings.HasPrefix(h.lastSent().text, "That receipt doesn't match the Costa order (Islam Ahmed)") {
 		t.Fatalf("photo not read for the closed order: %d receipts, reaction %q", h.llm.receipts, h.msg.reactions[photo])
 	}
