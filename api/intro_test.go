@@ -12,7 +12,7 @@ func TestIntroducesItselfWhenAsked(t *testing.T) {
 	intros := func() int {
 		n := 0
 		for _, s := range h.msg.sent {
-			if strings.HasPrefix(s.text, "👋 I'm OrderQ") && strings.Contains(s.text, `"@orderbot order from baraka`) {
+			if strings.HasPrefix(s.text, "👋 I'm *OrderQ*") && strings.Contains(s.text, `"@orderbot order from baraka`) {
 				n++
 			}
 		}
@@ -42,7 +42,7 @@ func TestPrivateMessageGetsHelp(t *testing.T) {
 	h := newHarness(t)
 	h.say(ali, nil, func(m *Message) { m.ChatID, m.Private, m.Text = "ali", true, "hi" })
 	if len(h.msg.sent) != 1 || h.msg.sent[0].chat != "ali" ||
-		!strings.Contains(h.msg.sent[0].text, "OrderQ in 3 lines") {
+		!strings.Contains(h.msg.sent[0].text, "*OrderQ* in 3 lines") {
 		t.Fatalf("sent %v", h.msg.sent)
 	}
 	if len(h.llm.calls) != 0 {
@@ -56,7 +56,7 @@ func TestTipsWhenAsked(t *testing.T) {
 	tips := func() int {
 		n := 0
 		for _, s := range h.msg.sent {
-			if strings.HasPrefix(s.text, "💡 OrderQ tips:") {
+			if strings.HasPrefix(s.text, "💡 *OrderQ* tips:") {
 				n++
 			}
 		}

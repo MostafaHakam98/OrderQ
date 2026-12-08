@@ -9,10 +9,13 @@ import (
 // Name is what the bot calls itself.
 const Name = "OrderQ"
 
+// boldName is Name as WhatsApp shows it in bold, for the bot's own messages.
+const boldName = "*" + Name + "*"
+
 // introText is posted when someone asks the bot to introduce itself: what
 // it does, then the rules (helpText).
 func (svc *Service) introText() string {
-	return fmt.Sprintf("👋 I'm %s. I combine everyone's items, split the receipt, and remind whoever still owes.\n\n", Name) +
+	return fmt.Sprintf("👋 I'm %s. I combine everyone's items, split the receipt, and remind whoever still owes.\n\n", boldName) +
 		svc.helpText()
 }
 
@@ -24,7 +27,7 @@ func (svc *Service) helpText() string {
 2. Reply to the order (its first message or anyone's items) with yours, quantity first: "2x 3 strips spicy". For someone else: "1x ranch sauce (hussein)"
 3. Different options, different lines: "1x 5 strips" and "1x 5 strips spicy"
 
-🔒 closes it, 👍 on the split means paid.`, Name, svc.username)
+🔒 closes it, 👍 on the split means paid.`, boldName, svc.username)
 }
 
 // tipsText is posted for "@OrderQ tips": habits that keep the receipt
@@ -40,7 +43,7 @@ func tipsText() string {
 - Everything on the receipt should be in the order, nothing more, nothing less
 - Change only your own items: "remove my ranch", "make mine 2"
 - In two orders? Reply to the right one with the receipt
-- 👍 the split once you've paid`, Name)
+- 👍 the split once you've paid`, boldName)
 }
 
 // handleIntroRequest posts the intro when m is exactly "@OrderQ introduce

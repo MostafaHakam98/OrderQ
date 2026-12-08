@@ -52,11 +52,11 @@ func listTip(raws []string) string {
 func tipText(kind, restaurant string) string {
 	switch kind {
 	case tipOptions:
-		return fmt.Sprintf(`💡 %s tip for next time: put options like spicy in the item, on a line of their own: "1x 5 strips spicy (hussein)", not inside the names. That's what makes the receipt match. Your %s order was still added.`, Name, restaurant)
+		return fmt.Sprintf(`💡 %s tip for next time: put options like spicy in the item, on a line of their own: "1x 5 strips spicy (hussein)", not inside the names. That's what makes the receipt match. Your %s order was still added.`, boldName, restaurant)
 	case tipQuantity:
-		return fmt.Sprintf(`💡 %s tip for next time: put the quantity first, with an x: "2x ranch sauce (hussein, amged)". Without the x, a number that is part of a name ("3 strips") can be read as a quantity. Your %s order was still added.`, Name, restaurant)
+		return fmt.Sprintf(`💡 %s tip for next time: put the quantity first, with an x: "2x ranch sauce (hussein, amged)". Without the x, a number that is part of a name ("3 strips") can be read as a quantity. Your %s order was still added.`, boldName, restaurant)
 	case tipHeader:
-		return fmt.Sprintf(`💡 %s tip for next time: reply to the %s order with just your items ("2x 3 strips spicy"), so it's clear which order they're for. Your list was still added.`, Name, restaurant)
+		return fmt.Sprintf(`💡 %s tip for next time: reply to the %s order with just your items ("2x 3 strips spicy"), so it's clear which order they're for. Your list was still added.`, boldName, restaurant)
 	}
 	return ""
 }
