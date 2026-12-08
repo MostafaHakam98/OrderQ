@@ -76,7 +76,11 @@ func (svc *Service) context(m Message, active []*Order) Context {
 	}
 	c.KnownRestaurants = svc.restaurants()
 	for _, o := range active {
-		c.Orders = append(c.Orders, svc.orderContext(o.Restaurant, o.Status, o.combined()))
+		oc := svc.orderContext(o.Restaurant, o.Status, o.combined())
+		if o.Receipt != nil {
+			oc.ReceiptMismatch = &o.Receipt.Mismatch
+		}
+		c.Orders = append(c.Orders, oc)
 	}
 	return c
 }

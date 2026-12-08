@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -65,9 +66,16 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		svc.log.Info("receipt from another restaurant, ignored", "order", o.ref())
 		return
 	}
+	svc.applyReceipt(ctx, m, o, r, lines, false)
+}
 
+// applyReceipt prices o from r and posts the split, or says what doesn't
+// match and keeps r for a fix. m is the receipt's message. fixing is set when
+// people are fixing the order by replies: receipt items nobody wrote are then
+// left for them to say whose, not put on the initiator.
+func (svc *Service) applyReceipt(ctx context.Context, m Message, o *Order, r Receipt, lines []*combinedLine, fixing bool) {
 	prices, notes, official, err := matchReceipt(lines, r)
-	if left := unlisted(lines, r); err != nil && left != nil {
+	if left := unlisted(lines, r); err != nil && left != nil && !fixing {
 		// Everything in the chat is on the receipt, plus things the person
 		// ordering got without writing them: those are theirs.
 		before, unlistedBefore := slices.Clone(o.Lines), o.Unlisted
@@ -85,6 +93,11 @@ func (svc *Service) handleImage(ctx context.Context, m Message, forced *Order) {
 		// Said out loud, not only as 🤔: the photo may be far up the chat, and
 		// people need to know the receipt wasn't used.
 		svc.log.Warn("receipt doesn't match order", "order", o.ref(), "order_lines", len(lines), "receipt_items", len(r.Items), "err", err)
+		var mm *receiptMismatch
+		if errors.As(err, &mm) {
+			svc.receiptMismatched(ctx, m, o, r, lines, mm)
+			return
+		}
 		svc.failLoud(ctx, m, fmt.Sprintf("That receipt doesn't match the %s order (%s): %s. Nothing was priced. %s can type the prices instead (\"1 is 85, 2 is 15\", then \"total 612 delivery 25\").",
 			o.Restaurant, o.InitiatorName, err.Error(), o.InitiatorName))
 		return
@@ -259,19 +272,19 @@ func matchReceipt(lines []*combinedLine, r Receipt) (PriceMap, []string, map[str
 		return nil, nil, nil, err
 	}
 
-	var problems []string
+	mm := &receiptMismatch{}
 	for i, c := range lines {
 		if got := f.matched(i); got != c.Qty {
-			problems = append(problems, fmt.Sprintf("line %d (%s) is %dx in the order but I found %dx on the receipt", c.N, c.Item, c.Qty, got))
+			mm.short = append(mm.short, shortLine{c, got})
 		}
 	}
 	for j, it := range r.Items {
 		if left := it.Qty - f.used(j); left > 0 {
-			problems = append(problems, fmt.Sprintf("%dx %s on the receipt isn't in the order", left, it.Official()))
+			mm.extra = append(mm.extra, fmt.Sprintf("%dx %s", left, it.Official()))
 		}
 	}
-	if len(problems) > 0 {
-		return nil, nil, nil, fmt.Errorf("%s", strings.Join(problems, "; "))
+	if len(mm.short) > 0 || len(mm.extra) > 0 {
+		return nil, nil, nil, mm
 	}
 
 	prices := PriceMap{}

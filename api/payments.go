@@ -20,7 +20,7 @@ func (svc *Service) postSplit(ctx context.Context, o *Order) error {
 		svc.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
 		return fmt.Errorf("sending failed")
 	}
-	o.Status, o.SplitMsgID = StatusSplit, id
+	o.Status, o.SplitMsgID, o.Receipt = StatusSplit, id, nil
 	svc.save(o)
 	svc.log.Info("split posted", "order", o.ref(), "shares", len(o.Shares), "unpaid", unpaid(o), "split_msg", o.SplitMsgID)
 	return nil

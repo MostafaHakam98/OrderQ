@@ -57,12 +57,19 @@ const lateEdits = 10 * time.Minute
 
 // takesEdits says whether m's sender can still change o's lines: while it is
 // open, and once closed until it is priced, its initiator (who posts the
-// final list) until it is stale, and others for lateEdits.
+// final list) until it is stale, and others for lateEdits. While a receipt
+// doesn't match, anyone replying about the order can fix it.
 func (svc *Service) takesEdits(o *Order, m Message) bool {
 	if isOpen(o) {
 		return true
 	}
-	if o.Status != StatusClosed || len(o.Prices) > 0 || o.Total > 0 || stale(o, svc.now()) {
+	if o.Status != StatusClosed || len(o.Prices) > 0 || o.Total > 0 {
+		return false
+	}
+	if o.Receipt != nil && byReply(m, []*Order{o}) != nil {
+		return true // fixing the order to match its receipt
+	}
+	if stale(o, svc.now()) {
 		return false
 	}
 	return m.From.ID == o.InitiatorID || svc.now().Sub(o.ClosedAt) < lateEdits
@@ -210,6 +217,7 @@ func (svc *Service) changeOrder(ctx context.Context, m Message, in Interpretatio
 	svc.save(o)
 	svc.log.Info("order changed", "order", o.ref(), "ops", len(in.Ops), "lines", len(o.Lines))
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
+	svc.recheckReceipt(ctx, o)
 }
 
 func (svc *Service) closeOrder(ctx context.Context, m Message, _ Interpretation, o *Order) {
@@ -265,6 +273,7 @@ func (svc *Service) linesEdited(ctx context.Context, m Message, o *Order, how st
 	svc.log.Info("order lines "+how, "order", o.ref())
 	svc.showSummary(ctx, o)
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
+	svc.recheckReceipt(ctx, o)
 }
 
 // setPrices stores typed unit prices and/or the total, and posts the split

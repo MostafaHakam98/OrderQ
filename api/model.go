@@ -91,6 +91,14 @@ type OrderContext struct {
 	Lines      []CombinedLine    `json:"lines"`
 	KnownItems []string          `json:"known_items,omitempty"`
 	Aliases    map[string]string `json:"aliases,omitempty"`
+	// ReceiptMismatch is set while a receipt photo doesn't match the order.
+	ReceiptMismatch *ReceiptMismatch `json:"receipt_mismatch,omitempty"`
+}
+
+// ReceiptMismatch is how a receipt and its order differ, as text.
+type ReceiptMismatch struct {
+	OnlyOnReceipt []string `json:"only_on_receipt"` // "1x Foul with Hummus Sandwich"
+	OnlyInOrder   []string `json:"only_in_order"`   // "line 4: fool 5alta, 3 in the order, 1 on the receipt"
 }
 
 // CombinedLine is an item with all its quantities added up, numbered from 1.

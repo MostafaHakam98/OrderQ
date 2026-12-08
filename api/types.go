@@ -80,6 +80,25 @@ type Order struct {
 	// Unlisted lists receipt items nobody wrote in the chat, put on the
 	// initiator, shown on the split.
 	Unlisted []string `json:"unlisted,omitempty"`
+	// Receipt is a receipt that didn't match, kept until the split so a reply
+	// that fixes the order can match it again without the photo.
+	Receipt *PendingReceipt `json:"receipt,omitempty"`
+}
+
+// PendingReceipt is a receipt as the model read it. Its candidates are kept
+// by item instead of line number, since a fix renumbers the lines.
+type PendingReceipt struct {
+	Receipt    Receipt         `json:"receipt"` // without Candidates
+	Matches    []receiptMatch  `json:"matches"`
+	PhotoMsgID string          `json:"photo_msg_id"`
+	MsgID      string          `json:"msg_id"` // the bot's message saying what didn't match
+	Mismatch   ReceiptMismatch `json:"mismatch"`
+}
+
+type receiptMatch struct {
+	Item        string `json:"item"` // norm(order item)
+	ReceiptItem int    `json:"receipt_item"`
+	SameItem    bool   `json:"same_item"`
 }
 
 // Member is a group member as seen by the bot.

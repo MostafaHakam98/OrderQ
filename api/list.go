@@ -182,4 +182,5 @@ func (svc *Service) mergeLines(ctx context.Context, m Message, o *Order, lines [
 	svc.log.Info("list applied", "order", o.ref(), "list_lines", len(lines), "read_by_llm", readByLLM,
 		"order_lines", len(o.Lines), "kept_others", reaction == ReactLook, "closes", o.ClosesAt)
 	svc.react(ctx, m.ChatID, m.MsgID, reaction)
+	svc.recheckReceipt(ctx, o)
 }

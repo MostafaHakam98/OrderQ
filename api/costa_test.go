@@ -193,7 +193,7 @@ func TestReceiptMismatchTeachesNothing(t *testing.T) {
 	if h.msg.reactions[id] != ReactHuh || o.Status != StatusClosed || len(o.Lines) != 2 {
 		t.Fatal("mismatched receipt was applied")
 	}
-	if why := h.why(id); !strings.Contains(why, "in the order but I found 0x") {
+	if why := h.why(id); !strings.Contains(why, "In the order but not on the receipt:\n- 1x cappuccino") {
 		t.Fatalf("reason: %s", why)
 	}
 	if aliases := h.b.menu("Costa").aliases; len(aliases) != 0 {
