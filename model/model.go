@@ -11,6 +11,8 @@
 //	OPENAI_MODEL     model name on that server (required for openai)
 //	OPENAI_API_KEY   sent as a Bearer token, if the server needs one
 //	OPENAI_THINKING  1 = let reasoning models think first (slower; default off)
+//	OPENAI_JSON_SCHEMA  1 = also send the answer's JSON Schema as response_format, for servers
+//	                 that hold the model to it (faster, always valid JSON; default off)
 package model
 
 import (
@@ -60,6 +62,9 @@ func FromEnv(log *slog.Logger) (Model, error) {
 		}
 		c := openai.New(base, name, os.Getenv("OPENAI_API_KEY"))
 		c.Thinking = os.Getenv("OPENAI_THINKING") == "1"
+		if c.JSONSchema = os.Getenv("OPENAI_JSON_SCHEMA") == "1"; c.JSONSchema {
+			log.Info("answers held to their JSON Schema (response_format)")
+		}
 		c.Retries, c.Log = retries, log
 		thinking := "off"
 		if c.Thinking {

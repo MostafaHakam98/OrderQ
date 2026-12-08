@@ -6,7 +6,8 @@
 // Many self-hosted servers (and proxies in front of them) ignore
 // response_format, so the JSON Schema is written into the system prompt and
 // the answer is parsed strictly: anything that isn't one JSON object of the
-// right shape is sent back once to be fixed.
+// right shape is sent back once to be fixed. Servers that enforce a schema
+// also get it as response_format (Client.JSONSchema).
 package openai
 
 import (
@@ -17,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,7 +38,10 @@ type Client struct {
 	// answering. Off by default: this is extraction, and thinking makes each
 	// message take many seconds.
 	Thinking bool
-	HTTP     *http.Client
+	// JSONSchema also sends the answer's schema as response_format, for
+	// servers that make the model follow it.
+	JSONSchema bool
+	HTTP       *http.Client
 	// Retry retries when the server is busy (429, 5xx) or can't be reached.
 	llm.Retry
 }
@@ -53,7 +59,7 @@ func (c *Client) Interpret(ctx context.Context, x api.Context) (api.Interpretati
 	if err != nil {
 		return out, err
 	}
-	err = c.generate(ctx, system(llm.InterpretPrompt, llm.InterpretSchema()), []part{{Type: "text", Text: string(input)}}, &out)
+	err = c.generate(ctx, "interpretation", llm.InterpretPrompt, llm.InterpretSchema(), []part{{Type: "text", Text: string(input)}}, &out)
 	return out, err
 }
 
@@ -68,19 +74,22 @@ func (c *Client) ReadReceipt(ctx context.Context, x api.ReceiptContext, image []
 		{Type: "image_url", ImageURL: &imageURL{URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image)}},
 		{Type: "text", Text: string(input)},
 	}
-	err = c.generate(ctx, system(llm.ReceiptPrompt, llm.ReceiptSchema()), parts, &out)
+	err = c.generate(ctx, "receipt", llm.ReceiptPrompt, llm.ReceiptSchema(), parts, &out)
 	return out, err
 }
 
 // system is the task prompt plus the answer's JSON Schema.
-func system(prompt string, schema map[string]any) string {
-	s, _ := json.MarshalIndent(jsonSchema(schema), "", " ")
+func system(prompt string, schema any) string {
+	s, _ := json.MarshalIndent(schema, "", " ")
 	return prompt + "\n\nAnswer with exactly one JSON object and nothing else (no prose, no code fences). " +
 		"It must match this JSON Schema; include every property:\n" + string(s)
 }
 
 // jsonSchema turns Gemini's OpenAPI-style schema into standard JSON Schema:
-// lower-case types, no propertyOrdering.
+// lower-case types, and properties in propertyOrdering's order (else
+// required's) instead of a propertyOrdering list. A model held to the schema
+// writes properties in that order, so it matters: receipt items come before
+// the candidates that refer to them.
 func jsonSchema(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -92,6 +101,13 @@ func jsonSchema(v any) any {
 				if s, ok := x.(string); ok {
 					out[k] = strings.ToLower(s)
 				}
+			case k == "properties":
+				props, _ := x.(map[string]any)
+				order, _ := t["propertyOrdering"].([]string)
+				if order == nil {
+					order, _ = t["required"].([]string)
+				}
+				out[k] = inOrder(props, order)
 			default:
 				out[k] = jsonSchema(x)
 			}
@@ -105,6 +121,52 @@ func jsonSchema(v any) any {
 		return out
 	}
 	return v
+}
+
+// object is a JSON object that keeps its keys in order.
+type object []field
+
+type field struct {
+	key   string
+	value any
+}
+
+// inOrder is props as an object in order, then any props order leaves out
+// (sorted), each converted by jsonSchema.
+func inOrder(props map[string]any, order []string) object {
+	var out object
+	for _, k := range order {
+		if x, ok := props[k]; ok {
+			out = append(out, field{k, jsonSchema(x)})
+		}
+	}
+	rest := slices.Sorted(maps.Keys(props))
+	for _, k := range rest {
+		if !slices.Contains(order, k) {
+			out = append(out, field{k, jsonSchema(props[k])})
+		}
+	}
+	return out
+}
+
+func (o object) MarshalJSON() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, f := range o {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(f.key)
+		v, err := json.Marshal(f.value)
+		if err != nil {
+			return nil, err
+		}
+		b.Write(k)
+		b.WriteByte(':')
+		b.Write(v)
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
 }
 
 type message struct {
@@ -129,7 +191,19 @@ type request struct {
 	Temperature float64   `json:"temperature"`
 	// chat_template_kwargs switches thinking on or off on vLLM and SGLang
 	// (Qwen 3 and similar); other servers ignore it.
-	TemplateArgs map[string]any `json:"chat_template_kwargs,omitempty"`
+	TemplateArgs   map[string]any  `json:"chat_template_kwargs,omitempty"`
+	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+}
+
+type responseFormat struct {
+	Type       string      `json:"type"` // json_schema
+	JSONSchema namedSchema `json:"json_schema"`
+}
+
+type namedSchema struct {
+	Name   string `json:"name"`
+	Strict bool   `json:"strict"`
+	Schema any    `json:"schema"`
 }
 
 type response struct {
@@ -141,11 +215,17 @@ type response struct {
 	} `json:"choices"`
 }
 
-// generate asks for one JSON answer and decodes it into out. A reply that
-// isn't valid JSON of that shape is sent back once to be fixed.
-func (c *Client) generate(ctx context.Context, system string, user []part, out any) error {
-	msgs := []message{{Role: "system", Content: system}, {Role: "user", Content: user}}
-	text, err := c.complete(ctx, msgs)
+// generate asks for one JSON answer (named name, for response_format) and
+// decodes it into out. A reply that isn't valid JSON of that shape is sent
+// back once to be fixed.
+func (c *Client) generate(ctx context.Context, name, prompt string, schema map[string]any, user []part, out any) error {
+	js := jsonSchema(schema)
+	var format *responseFormat
+	if c.JSONSchema {
+		format = &responseFormat{Type: "json_schema", JSONSchema: namedSchema{Name: name, Strict: true, Schema: js}}
+	}
+	msgs := []message{{Role: "system", Content: system(prompt, js)}, {Role: "user", Content: user}}
+	text, err := c.complete(ctx, msgs, format)
 	if err != nil {
 		return err
 	}
@@ -158,7 +238,7 @@ func (c *Client) generate(ctx context.Context, system string, user []part, out a
 	}
 	msgs = append(msgs, message{Role: "assistant", Content: text},
 		message{Role: "user", Content: "That wasn't a valid answer (" + perr.Error() + "). Reply with only the JSON object."})
-	if text, err = c.complete(ctx, msgs); err != nil {
+	if text, err = c.complete(ctx, msgs, format); err != nil {
 		return err
 	}
 	if err := decode(text, out); err != nil {
@@ -181,17 +261,17 @@ func decode(text string, out any) error {
 }
 
 // complete sends msgs, retrying while the server is busy, and returns the reply text.
-func (c *Client) complete(ctx context.Context, msgs []message) (text string, err error) {
+func (c *Client) complete(ctx context.Context, msgs []message, format *responseFormat) (text string, err error) {
 	err = c.Do(ctx, func() error {
-		text, err = c.completeOnce(ctx, msgs)
+		text, err = c.completeOnce(ctx, msgs, format)
 		return err
 	})
 	return text, err
 }
 
-func (c *Client) completeOnce(ctx context.Context, msgs []message) (string, error) {
+func (c *Client) completeOnce(ctx context.Context, msgs []message, format *responseFormat) (string, error) {
 	body, err := json.Marshal(request{Model: c.Model, Messages: msgs, MaxTokens: 8192,
-		TemplateArgs: map[string]any{"enable_thinking": c.Thinking}})
+		TemplateArgs: map[string]any{"enable_thinking": c.Thinking}, ResponseFormat: format})
 	if err != nil {
 		return "", err
 	}

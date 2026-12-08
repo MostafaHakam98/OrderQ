@@ -39,7 +39,9 @@ OPENAI_MODEL=Qwen3-VL-8B-Instruct
 
 It gets the same prompts and answer schemas as Gemini. Servers that ignore `response_format`
 are fine: the schema is in the prompt, and an answer that isn't valid JSON is sent back once
-to be fixed. Reasoning models answer without thinking unless `OPENAI_THINKING=1`.
+to be fixed. On a server that holds the model to a schema (vLLM, SGLang...), set
+`OPENAI_JSON_SCHEMA=1` to also send it as `response_format`: answers are always valid JSON and
+come faster. Reasoning models answer without thinking unless `OPENAI_THINKING=1`.
 
 **Read every message (local models only).** By default only messages that look like part of
 an order reach the model. With `LLM_READS_ALL=1` every group message does, with the dozen

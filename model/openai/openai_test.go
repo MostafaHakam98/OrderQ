@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"orderbot/api"
+	"orderbot/model/llm"
 )
 
 // server answers each request with the next reply (status, content) and
@@ -107,5 +108,51 @@ func TestReadReceiptSendsImage(t *testing.T) {
 	parts, _ := json.Marshal((*got)[0].Messages[1].Content)
 	if !strings.Contains(string(parts), `"url":"data:image/png;base64,cG5nIQ=="`) || !strings.Contains(string(parts), `Costa`) {
 		t.Fatalf("user parts: %s", parts)
+	}
+}
+
+// With JSONSchema the answer's schema also goes as response_format; without,
+// none is sent.
+func TestResponseFormat(t *testing.T) {
+	c, got := server(t, ok(`{"intent":"none","confident":true}`), ok(`{"is_receipt":false}`))
+	if _, err := c.Interpret(context.Background(), api.Context{}); err != nil || (*got)[0].ResponseFormat != nil {
+		t.Fatalf("off: %v, %+v", err, (*got)[0].ResponseFormat)
+	}
+	c.JSONSchema = true
+	if _, err := c.ReadReceipt(context.Background(), api.ReceiptContext{}, []byte("png!"), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	f := (*got)[1].ResponseFormat
+	if f == nil || f.Type != "json_schema" || f.JSONSchema.Name != "receipt" || !f.JSONSchema.Strict || f.JSONSchema.Schema == nil {
+		t.Fatalf("on: %+v", f)
+	}
+}
+
+// Properties keep the schema's order (a model held to the schema writes them
+// in it): what the message is before how sure, receipt items before the
+// candidates that refer to them, nested objects in required's order.
+func TestSchemaKeepsOrder(t *testing.T) {
+	for _, tc := range []struct {
+		schema map[string]any
+		order  []string
+	}{
+		{llm.InterpretSchema(), []string{`"intent"`, `"confident"`, `"order_ref"`, `"op"`, `"item"`, `"qty"`, `"names"`, `"identity"`}},
+		{llm.ReceiptSchema(), []string{`"is_receipt"`, `"other_restaurant"`, `"items"`, `"name"`, `"line_price"`, `"subtotal"`, `"fees"`, `"total"`, `"candidates"`}},
+	} {
+		b, err := json.Marshal(jsonSchema(tc.schema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, at := string(b), 0
+		for _, k := range tc.order {
+			i := strings.Index(s[at:], k+":")
+			if i < 0 {
+				t.Fatalf("%s not after position %d in:\n%s", k, at, s)
+			}
+			at += i
+		}
+		if strings.Contains(s, "propertyOrdering") || strings.Contains(s, "OBJECT") {
+			t.Fatalf("not converted:\n%s", s)
+		}
 	}
 }
