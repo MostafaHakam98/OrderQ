@@ -23,8 +23,8 @@ func isDevAccount(id string) bool { return strings.HasPrefix(id, devAccount) }
 // devCommand handles the testing commands of Config.DevImpersonate. "as ali:
 // <text>" rewrites m as if Ali sent <text>; "as ali: paid" / "unpaid" act like
 // Ali's 👍 on the chat's latest split; "remind" (or "as ali: remind") sends
-// this chat's payment and Instapay reminders now, without changing when the
-// next ones go out. It reports whether m was fully handled.
+// this chat's payment, Instapay and receipt reminders now, without changing
+// when the next payment and Instapay ones go out. It reports whether m was fully handled.
 func (svc *Service) devCommand(ctx context.Context, m *Message) bool {
 	if p := impersonation.FindStringSubmatch(m.Text); p != nil {
 		name := clean(p[1])
@@ -43,7 +43,11 @@ func (svc *Service) devCommand(ctx context.Context, m *Message) bool {
 	if norm(m.Text) == "remind" {
 		svc.log.Info("dev: reminders requested")
 		orders := svc.remindChat(ctx, m.ChatID)
-		if !svc.remindRequestsNow(ctx, m.ChatID) && !orders {
+		receipts := svc.ordersIn(m.ChatID, waitsForReceipt)
+		for _, o := range receipts {
+			svc.remindReceipt(ctx, o)
+		}
+		if !svc.remindRequestsNow(ctx, m.ChatID) && !orders && len(receipts) == 0 {
 			svc.send(ctx, m.ChatID, "Nobody owes anything here, so there's no reminder to send.")
 		}
 		return true

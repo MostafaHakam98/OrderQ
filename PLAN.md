@@ -34,6 +34,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Currency | EGP, no rounding (see P6) |
 | Payments | A person marks themselves paid by reacting with **👍** on the split message; removing that reaction marks them unpaid again. Other reactions are ignored. Paying for someone else is not supported in v1. No LLM involved |
 | Reminders | Daily, at a **random time between 10:00 and 19:00 Cairo time** (new random time each day): one group message per order with unpaid shares, mentioning who still owes on it and naming who to transfer to (with their payment link) |
+| Receipt reminder | A closed order with no receipt or prices **2 hours after closing**: a private message to its initiator, repeated with the daily reminder (at most every 12 h) until it's priced |
 | Close summary | Posted **in the group** (no DM for now) |
 | Bot language | English (understands Arabic / Franco-Arabic input) |
 | Bot noise | React instead of sending messages wherever possible |

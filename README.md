@@ -140,7 +140,9 @@ never sent to Gemini. Unpaid shares get one reminder a day at a random time betw
 transfer the money to and their payment link if saved; a 👍 on it marks the reactor's
 shares of that order paid. On WhatsApp the reminder mentions everyone it can
 match to an account (others are listed by the name written in the order); on Telegram it
-uses @usernames. The bot loads a WhatsApp group's member list when it first works there
+uses @usernames. When a closed order still has no receipt (or typed prices) two hours after
+closing, its initiator gets a private reminder to send it, repeated with the daily reminder
+until it's priced. The bot loads a WhatsApp group's member list when it first works there
 (and hourly after), so written names match people who never spoke (by full name, first name
 or username). When someone writes one of their own names beside an item ("latte (aloush)"
 from Abdallah Aloush), that name is remembered as theirs, unless it's another member's name

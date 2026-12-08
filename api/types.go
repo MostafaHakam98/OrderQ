@@ -83,6 +83,9 @@ type Order struct {
 	// Receipt is a receipt that didn't match, kept until the split so a reply
 	// that fixes the order can match it again without the photo.
 	Receipt *PendingReceipt `json:"receipt,omitempty"`
+	// ReceiptRemindedAt is when the initiator was last reminded privately to
+	// send the receipt of the closed order; zero while not yet.
+	ReceiptRemindedAt time.Time `json:"receipt_reminded_at,omitzero"`
 }
 
 // PendingReceipt is a receipt as the model read it. Its candidates are kept

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -13,8 +14,8 @@ const (
 	settledFor = 2 * 24 * time.Hour
 )
 
-// Tick runs the timed jobs: auto-close, the daily reminder, Instapay
-// reminders, and deleting settled or expired orders.
+// Tick runs the timed jobs: auto-close, the daily reminder, Instapay and
+// receipt reminders, and deleting settled or expired orders.
 // Call it every few seconds.
 func (svc *Service) Tick(ctx context.Context) {
 	svc.mu.Lock()
@@ -47,6 +48,12 @@ func (svc *Service) Tick(ctx context.Context) {
 	}
 
 	svc.remindRequests(ctx, now)
+
+	for _, o := range svc.orders {
+		if waitsForReceipt(o) && o.ReceiptRemindedAt.IsZero() && !now.Before(o.ClosedAt.Add(receiptWait)) {
+			svc.remindReceipt(ctx, o)
+		}
+	}
 
 	kept := svc.orders[:0]
 	for _, o := range svc.orders {
@@ -116,7 +123,8 @@ func (svc *Service) pickReminder(after time.Time) time.Time {
 	}
 }
 
-// remind sends the daily payment reminder to every chat where someone owes.
+// remind sends the daily payment reminder to every chat where someone owes,
+// and reminds again the initiators of closed orders still without a receipt.
 func (svc *Service) remind(ctx context.Context) {
 	seen := map[string]bool{}
 	for _, o := range svc.orders {
@@ -125,6 +133,43 @@ func (svc *Service) remind(ctx context.Context) {
 			svc.remindChat(ctx, o.ChatID)
 		}
 	}
+	now := svc.now()
+	for _, o := range svc.orders {
+		if waitsForReceipt(o) && !o.ReceiptRemindedAt.IsZero() && !now.Before(o.ReceiptRemindedAt.Add(receiptAgain)) {
+			svc.remindReceipt(ctx, o)
+		}
+	}
+}
+
+// The initiator of a closed order is reminded privately to send its receipt
+// receiptWait after closing, then with the daily reminder, at most once every
+// receiptAgain, until it is priced.
+const (
+	receiptWait  = 2 * time.Hour
+	receiptAgain = 12 * time.Hour
+)
+
+// waitsForReceipt says whether o is closed and nobody has sent its receipt
+// or typed its prices yet. A receipt that didn't match counts as sent.
+func waitsForReceipt(o *Order) bool {
+	return o.Status == StatusClosed && o.Receipt == nil && len(o.Prices) == 0
+}
+
+// remindReceipt asks o's initiator, privately, to send its receipt. The time
+// is recorded even if sending fails, so it isn't retried every tick.
+func (svc *Service) remindReceipt(ctx context.Context, o *Order) {
+	o.ReceiptRemindedAt = svc.now()
+	svc.save(o)
+	if o.InitiatorID == "" || isDevAccount(o.InitiatorID) {
+		return
+	}
+	text := fmt.Sprintf("🧾 The %s order you closed has no receipt yet. Send a photo of it in the group, or type the prices there (\"1 is 85, 2 is 15\") and the total (\"total 612, delivery 25\"), so I can split it.", o.Restaurant)
+	if _, err := svc.msg.SendText(ctx, o.InitiatorID, text); err != nil {
+		// Telegram bots can only write to people who started them.
+		svc.log.Warn("receipt reminder not delivered", "order", o.ref(), "impact", "initiator not reminded", "err", err)
+		return
+	}
+	svc.log.Info("receipt reminder sent privately", "order", o.ref(), "account", o.InitiatorID)
 }
 
 // remindChat sends one chat its payment reminders: one message per order
