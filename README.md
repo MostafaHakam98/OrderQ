@@ -92,6 +92,8 @@ Send "@OrderQ introduce yourself" in a group and it posts:
 >
 > 🔒 closes it, 👍 on the split means paid.
 
+"@OrderQ tips" posts a short list of habits that keep the receipt matching the order.
+
 Any private message gets the same 3 rules; [docs/how-to-order.md](docs/how-to-order.md),
 to share with the group, has them with a reference for whoever runs an order. They ask
 people to start an order by mentioning the bot, and to reply to it with just their items,

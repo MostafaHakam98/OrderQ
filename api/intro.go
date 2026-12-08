@@ -27,8 +27,24 @@ func (svc *Service) helpText() string {
 🔒 closes it, 👍 on the split means paid.`, Name, svc.username)
 }
 
+// tipsText is posted for "@OrderQ tips": habits that keep the receipt
+// matching what people wrote.
+func tipsText() string {
+	return fmt.Sprintf(`💡 %s tips:
+- Reply to the order with only your items, not the whole list
+- Quantity first with an x: "2x 3 strips"
+- One option per line: "1x 5 strips" and "1x 5 strips spicy"
+- Options go in the item, not the names: "1x 5 strips spicy (hussein)"
+- Spell names the same way every time
+- Write items as the menu names them
+- Everything on the receipt should be in the order, nothing more, nothing less
+- Change only your own items: "remove my ranch", "make mine 2"
+- In two orders? Reply to the right one with the receipt
+- 👍 the split once you've paid`, Name)
+}
+
 // handleIntroRequest posts the intro when m is exactly "@OrderQ introduce
-// yourself". It reports whether it handled m.
+// yourself", or the tips for "@OrderQ tips". It reports whether it handled m.
 func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 	if !m.MentionsBot || m.ImageID != "" {
 		return false
@@ -39,11 +55,16 @@ func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 			words = append(words, w)
 		}
 	}
-	if phraseKey(strings.Join(words, " ")) != "introduce yourself" {
+	switch phraseKey(strings.Join(words, " ")) {
+	case "introduce yourself":
+		svc.log.Info("introduced")
+		svc.send(ctx, m.ChatID, svc.introText())
+	case "tips":
+		svc.log.Info("sent tips")
+		svc.send(ctx, m.ChatID, tipsText())
+	default:
 		return false
 	}
-	svc.log.Info("introduced")
-	svc.send(ctx, m.ChatID, svc.introText())
 	return true
 }
 

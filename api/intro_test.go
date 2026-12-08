@@ -49,3 +49,26 @@ func TestPrivateMessageGetsHelp(t *testing.T) {
 		t.Fatal("private message went to the LLM")
 	}
 }
+
+// "@OrderQ tips" posts the tips, without the LLM; "tips" alone does nothing.
+func TestTipsWhenAsked(t *testing.T) {
+	h := newHarness(t)
+	tips := func() int {
+		n := 0
+		for _, s := range h.msg.sent {
+			if strings.HasPrefix(s.text, "💡 OrderQ tips:") {
+				n++
+			}
+		}
+		return n
+	}
+	h.say(ali, nil, text("tips"))
+	if tips() != 0 {
+		t.Fatalf("tips without a mention: %v", h.msg.sent)
+	}
+	llmCalls := len(h.llm.calls)
+	h.say(omar, nil, text("@OrderQ Tips!"), mention)
+	if tips() != 1 || len(h.llm.calls) != llmCalls {
+		t.Fatalf("%d tips, %d llm calls", tips(), len(h.llm.calls)-llmCalls)
+	}
+}
