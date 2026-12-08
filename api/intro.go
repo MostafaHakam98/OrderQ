@@ -31,9 +31,9 @@ func (svc *Service) helpText() string {
 // matching what people wrote.
 func tipsText() string {
 	return fmt.Sprintf(`💡 %s tips:
-- Reply to the order with only your items, not the whole list
+- Always reply in the order's thread (the order or anyone's items) with only your items, not the whole list: it makes matching predictable
 - Quantity first with an x: "2x 3 strips"
-- One option per line: "1x 5 strips" and "1x 5 strips spicy"
+- Same item, different options? Write each on its own line: "1x 5 strips" and "1x 5 strips spicy", not "2x 5 strips, one spicy"
 - Options go in the item, not the names: "1x 5 strips spicy (hussein)"
 - Spell names the same way every time
 - Write items as the menu names them
