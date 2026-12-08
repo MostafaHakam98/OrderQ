@@ -429,6 +429,20 @@ func (s *Store) syncOrder(ctx context.Context, id int64, data []byte) error {
 		}
 		m = nil
 	}
+	if m != nil && split != "" && m.Split != split {
+		// Items only go on an open order, and OrderQ's own jobs may have
+		// moved it on: they lock orders at their cutoff and close stale ones.
+		status, err := s.status(ctx, m.Remote)
+		if err != nil {
+			return err
+		}
+		if status != "OPEN" {
+			if err := s.drop(ctx, id); err != nil {
+				return err
+			}
+			m = nil
+		}
+	}
 	restaurant := restaurantName(o.Restaurant)
 	rid, err := s.restaurant(ctx, restaurant)
 	if err != nil {
@@ -510,13 +524,37 @@ func (s *Store) sendSplit(ctx context.Context, id int64, o *api.Order, m *mirror
 			}
 		}
 	}
-	// With the custom fee split, locking makes no payments of its own.
-	if err := s.c.do(ctx, http.MethodPost, order+"lock/", nil, nil); err != nil {
+	// Locking with the custom fee split makes a payment per user of the
+	// amounts given (OrderQ before its custom_amounts makes none: then
+	// they are added below). Shares never share a user (see shareUsers).
+	amounts := map[string]string{}
+	for i, sh := range o.Shares {
+		amounts[fmt.Sprint(users[i])] = decimal(sh.Amount)
+	}
+	var locked struct {
+		Payments []struct {
+			ID   int64 `json:"id"`
+			User int64 `json:"user"`
+		} `json:"payments"`
+	}
+	if err := s.c.do(ctx, http.MethodPost, order+"lock/", map[string]any{"custom_amounts": amounts}, nil); err != nil {
 		return err
+	}
+	// Read again: lock's own reply can list the payments as before it.
+	if err := s.c.do(ctx, http.MethodGet, order, nil, &locked); err != nil {
+		return err
+	}
+	made := map[int64]int64{} // user -> payment
+	for _, p := range locked.Payments {
+		made[p.User] = p.ID
 	}
 	m.Payments, m.Paid, m.Keys = make([]int64, len(o.Shares)), make([]bool, len(o.Shares)), make([]string, len(o.Shares))
 	for i, sh := range o.Shares {
 		m.Keys[i] = sh.Key
+		if pid, ok := made[users[i]]; ok {
+			m.Payments[i] = pid // unpaid: sendPayments marks the paid ones
+			continue
+		}
 		body := map[string]any{"order": m.Remote, "user": users[i], "amount": decimal(sh.Amount), "is_paid": sh.Paid, "paid_at": paidAt(sh.Paid)}
 		var out struct {
 			ID int64 `json:"id"`
@@ -570,12 +608,27 @@ func (s *Store) sendPayments(ctx context.Context, id int64, o *api.Order, m *mir
 	}
 	if all && m.Status == "ORDERED" {
 		if err := s.c.do(ctx, http.MethodPost, fmt.Sprintf("/orders/%d/close/", m.Remote), nil, nil); err != nil {
-			return err
+			// OrderQ may have closed it itself (stale orders are auto-closed).
+			if status, serr := s.status(ctx, m.Remote); !isStatus(err, http.StatusBadRequest) || serr != nil || status != "CLOSED" {
+				return err
+			}
 		}
 		m.Status = "CLOSED"
 		return s.save(id, m)
 	}
 	return nil
+}
+
+// status is the OrderQ order's status; "" if it was deleted there.
+func (s *Store) status(ctx context.Context, remote int64) (string, error) {
+	var r struct {
+		Status string `json:"status"`
+	}
+	err := s.c.do(ctx, http.MethodGet, fmt.Sprintf("/orders/%d/", remote), nil, &r)
+	if isStatus(err, http.StatusNotFound) {
+		return "", nil
+	}
+	return r.Status, err
 }
 
 // drop deletes OrderQ's copy of order id, if it has one.
@@ -742,9 +795,12 @@ func (s *Store) shareUsers(ctx context.Context, o *api.Order) ([]int64, error) {
 		return nil, err
 	}
 	out := make([]int64, len(o.Shares))
+	used := map[int64]bool{}
 	for i, sh := range o.Shares {
-		if id := s.byAccount(ctx, sh.AccountID); id != 0 {
-			out[i] = id
+		// Payments are per user, so two shares can't be one user's: a
+		// number matching a user another share already has is ignored.
+		if id := s.byAccount(ctx, sh.AccountID); id != 0 && !used[id] {
+			out[i], used[id] = id, true
 			continue
 		}
 		id, err := s.user(ctx, username(o.ChatID, sh), sh.Name)

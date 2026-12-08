@@ -99,7 +99,12 @@ OrderQ then has each restaurant with a "Learned from receipts" menu holding the 
 bot learned, and an order per bot order, private and collected by the bot's account (OrderQ
 managers and admins see them all): OPEN while it's collecting or waiting for prices; once
 split, each person's items, the fees and a payment per share (ORDERED); CLOSED when everyone
-paid. Orders the bot cancels or deletes are deleted from OrderQ too.
+paid. Orders the bot cancels or deletes are deleted from OrderQ too (newer OrderQ versions
+only mark them `DELETED` and keep them).
+
+Newer OrderQ versions also notify an order's users themselves ("has been locked", "You owe
+… to orderbot"). People matched to their OrderQ account by phone (below) get these too, on
+top of the bot's messages in the chat.
 
 **Payments both ways.** A payment marked paid (or unpaid) in OrderQ is marked in the chat
 within about 20 seconds, as if that person had reacted 👍: the split message updates and

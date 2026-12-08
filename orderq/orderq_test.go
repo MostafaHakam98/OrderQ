@@ -248,6 +248,12 @@ func TestMirror(t *testing.T) {
 		}
 	}
 
+	// OrderQ closes the order itself (it auto-closes stale ones) before
+	// everyone paid: the mirror's own close later must not fail on it.
+	if err := s.c.do(ctx, http.MethodPost, fmt.Sprintf("/orders/%d/close/", first), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// amged's payment is marked paid in OrderQ (its "mark paid" button):
 	// the bot marks it in the chat, and everyone having paid, OrderQ's
 	// order is CLOSED.

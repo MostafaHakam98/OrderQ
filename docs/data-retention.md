@@ -88,7 +88,9 @@ ordered what.
   compares numbers itself). Everyone else is a user with their display name (or the name
   written in the order) and a hashed username. The bot never sends OrderQ a phone number
   or chat id. The copy is deleted when the bot deletes the order or cancels
-  it. Kept there permanently: restaurants, the learned item prices, and those users.
+  it, but newer OrderQ versions only mark a deleted order `DELETED` and keep it,
+  with its items and amounts, in their database. Kept there permanently:
+  restaurants, the learned item prices, and those users.
   The `orderq_orders` table remembers which OrderQ order mirrors which order, and goes
   with it.
 - **Logs** record chat, message and account IDs, restaurant names, what the bot did
