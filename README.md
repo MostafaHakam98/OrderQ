@@ -229,7 +229,9 @@ docker run --rm -v "$PWD":/src -w /src golang:1.26-alpine go test -tags dev ./..
 **Deploy and test images.** `docker compose up -d --build` builds the deploy image: only the
 bot, without the testing commands (`DEV_IMPERSONATE`) or `/eval`. Test files never reach
 any image. For testing, put `BUILD_TARGET=test` in `.env`: that image is built with
-`-tags dev` and also has `/eval`. Remove it before deploying.
+`-tags dev` and also has `/eval`. Remove it before deploying. After deploying,
+`scripts/check-deploy.sh` runs the tests and checks the running bot: the deploy image, WhatsApp
+connected, no errors since it started, and the model and OrderQ answering.
 
 **Testing with real chats.** `cmd/replay` runs an exported WhatsApp chat (the
 `[dd/mm/yyyy, hh:mm:ss] Name: text` format, photos as `![](Attachments/x.jpeg)`) through
