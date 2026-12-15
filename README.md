@@ -181,13 +181,13 @@ The bot learns: each receipt teaches the official item names and how your group 
 them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then read
 without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
-never sent to Gemini. Unpaid shares get one reminder a day at a random time between 10:00 and
-19:00 (Cairo). Each order gets its own reminder message: who still owes on it and how much, then who to
+never sent to Gemini. Unpaid shares get two reminders a day, at a random time between 15:00 and
+18:00 and another between 22:00 and 23:00 (Cairo). Each order gets its own reminder message: who still owes on it and how much, then who to
 transfer the money to and their payment link if saved; a 👍 on it marks the reactor's
 shares of that order paid. On WhatsApp the split and the reminder mention everyone who
 still owes and can be matched to an account (others are listed by the name written in the
 order); on Telegram they use @usernames. When a closed order still has no receipt (or typed prices) two hours after
-closing, its initiator gets a private reminder to send it, repeated with the daily reminder
+closing, its initiator gets a private reminder to send it, repeated with the payment reminder
 until it's priced. The bot loads a WhatsApp group's member list when it first works there
 (and hourly after), so written names match people who never spoke (by full name, first name
 or username). When someone writes one of their own names beside an item ("latte (aloush)"

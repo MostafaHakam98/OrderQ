@@ -463,26 +463,31 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 		t.Fatal("not split")
 	}
 
-	// Reminders: one a day, between 10:00 and 19:00 Cairo time.
+	// Reminders: twice a day, once between 15:00 and 18:00 and once between
+	// 22:00 and 23:00 Cairo time.
 	sentBefore := len(h.msg.sent)
 	start := h.now
 	h.tickUntil(start.Add(72 * time.Hour))
-	days := map[int]bool{}
+	var at []time.Time
 	for _, s := range h.msg.sent[sentBefore:] {
 		if !strings.HasPrefix(s.text, "Payment reminder") {
 			continue
 		}
-		at := s.at.In(h.b.loc)
-		if at.Hour() < 10 || at.Hour() >= 19 || days[at.YearDay()] {
-			t.Fatalf("reminder at %v (days so far %v)", at, days)
-		}
-		days[at.YearDay()] = true
+		at = append(at, s.at.In(h.b.loc))
 		if !strings.Contains(s.text, "• Ali: 30.00\n\nTransfer to @islam_a\n") {
 			t.Fatalf("reminder doesn't say who to pay:\n%s", s.text)
 		}
 	}
-	if len(days) < 2 {
-		t.Fatalf("reminders on %d days in 3", len(days))
+	if len(at) != 6 {
+		t.Fatalf("%d reminders in 3 days, want 6: %v", len(at), at)
+	}
+	for i, r := range at {
+		w := reminderWindows[i%2]
+		from := time.Date(r.Year(), r.Month(), r.Day(), w[0], 0, 0, 0, h.b.loc)
+		to := from.Add(time.Duration(w[1]-w[0])*time.Hour + 5*time.Minute) // sent at the next 5-minute tick
+		if r.Before(from) || r.After(to) || r.YearDay() != start.YearDay()+i/2 {
+			t.Errorf("reminder %d at %v, want day %d in %d:00-%d:00", i, r, i/2+1, w[0], w[1])
+		}
 	}
 
 	// Unpaid orders are kept past a week.
@@ -490,6 +495,29 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 	h.b.Tick(context.Background())
 	if len(h.b.orders) != 1 {
 		t.Fatal("unpaid order deleted")
+	}
+}
+
+// A reminder is picked in what is left of the window the bot is in (it may
+// have restarted there), else in the next window, never twice in one window.
+func TestPickReminder(t *testing.T) {
+	h := newHarness(t)
+	at := func(day, hour, min int) time.Time { return time.Date(2026, 12, day, hour, min, 0, 0, h.b.loc) }
+	for _, c := range []struct {
+		after    time.Time
+		from, to time.Time
+	}{
+		{at(3, 12, 0), at(3, 15, 0), at(3, 18, 0)},
+		{at(3, 16, 21), at(3, 16, 21), at(3, 18, 0)},
+		{h.b.reminderWindowEnd(at(3, 16, 30)), at(3, 22, 0), at(3, 23, 0)},
+		{at(3, 22, 30), at(3, 22, 30), at(3, 23, 0)},
+		{h.b.reminderWindowEnd(at(3, 22, 40)), at(4, 15, 0), at(4, 18, 0)},
+	} {
+		for range 50 {
+			if got := h.b.pickReminder(c.after); !got.After(c.after) || got.Before(c.from) || !got.Before(c.to) {
+				t.Fatalf("after %v: %v, want in [%v, %v)", c.after, got, c.from, c.to)
+			}
+		}
 	}
 }
 

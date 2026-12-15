@@ -13,7 +13,7 @@ const (
 	settledFor = 2 * 24 * time.Hour
 )
 
-// Tick runs the timed jobs: auto-close, the daily reminder, Instapay and
+// Tick runs the timed jobs: auto-close, the payment reminders, Instapay and
 // receipt reminders, and deleting settled or expired orders.
 // Call it every few seconds.
 func (svc *Service) Tick(ctx context.Context) {
@@ -41,8 +41,7 @@ func (svc *Service) Tick(ctx context.Context) {
 	}
 	if !now.Before(svc.nextReminder) {
 		svc.remind(ctx)
-		d := now.In(svc.loc).AddDate(0, 0, 1)
-		svc.nextReminder = svc.pickReminder(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, svc.loc))
+		svc.nextReminder = svc.pickReminder(svc.reminderWindowEnd(now)) // once per window
 		svc.log.Info("next payment reminder", "at", svc.nextReminder)
 	}
 
@@ -102,27 +101,44 @@ func settled(o *Order) bool {
 // owes says whether someone still owes money on o.
 func owes(o *Order) bool { return isSplit(o) && unpaid(o) > 0 }
 
-// The daily payment reminder goes out at a random time in these hours.
-const (
-	reminderDayStart = 10
-	reminderDayEnd   = 19
-)
+// Payment reminders go out twice a day, at a random time in each of these
+// windows: [start, end) hours, bot location.
+var reminderWindows = [][2]int{{15, 18}, {22, 23}}
 
-// pickReminder picks a random time in reminder hours (bot location), today
-// if still ahead of after, otherwise tomorrow.
+// pickReminder picks a random time after after in the first reminder window
+// (bot location) not over yet: in what is left of it when after is inside.
 func (svc *Service) pickReminder(after time.Time) time.Time {
 	day := after.In(svc.loc)
 	for i := 0; ; i++ {
 		d := day.AddDate(0, 0, i)
-		start := time.Date(d.Year(), d.Month(), d.Day(), reminderDayStart, 0, 0, 0, svc.loc)
-		t := start.Add(time.Duration(svc.rnd.Int64N(int64((reminderDayEnd - reminderDayStart) * time.Hour))))
-		if t.After(after) {
-			return t
+		for _, w := range reminderWindows {
+			start := time.Date(d.Year(), d.Month(), d.Day(), w[0], 0, 0, 0, svc.loc)
+			end := time.Date(d.Year(), d.Month(), d.Day(), w[1], 0, 0, 0, svc.loc)
+			if start.Before(after) {
+				start = after
+			}
+			if left := end.Sub(start); left > time.Second {
+				return start.Add(time.Second + time.Duration(svc.rnd.Int64N(int64(left-time.Second))))
+			}
 		}
 	}
 }
 
-// remind sends the daily payment reminder to every chat where someone owes,
+// reminderWindowEnd is the end of the reminder window t is in, or t when it
+// is in none.
+func (svc *Service) reminderWindowEnd(t time.Time) time.Time {
+	l := t.In(svc.loc)
+	for _, w := range reminderWindows {
+		start := time.Date(l.Year(), l.Month(), l.Day(), w[0], 0, 0, 0, svc.loc)
+		end := time.Date(l.Year(), l.Month(), l.Day(), w[1], 0, 0, 0, svc.loc)
+		if !l.Before(start) && l.Before(end) {
+			return end
+		}
+	}
+	return t
+}
+
+// remind sends the payment reminder to every chat where someone owes,
 // and reminds again the initiators of closed orders still without a receipt.
 func (svc *Service) remind(ctx context.Context) {
 	seen := map[string]bool{}
@@ -141,7 +157,7 @@ func (svc *Service) remind(ctx context.Context) {
 }
 
 // The initiator of a closed order is reminded privately to send its receipt
-// receiptWait after closing, then with the daily reminder, at most once every
+// receiptWait after closing, then with the payment reminder, at most once every
 // receiptAgain, until it is priced.
 const (
 	receiptWait  = 2 * time.Hour

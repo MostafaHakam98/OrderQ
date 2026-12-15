@@ -8,7 +8,7 @@ import (
 )
 
 // A closed order without a receipt: its initiator is reminded privately two
-// hours after closing, again with the daily reminder, and not once it's priced.
+// hours after closing, again with the payment reminder, and not once it's priced.
 func TestReceiptReminder(t *testing.T) {
 	h := newHarness(t)
 	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada", CloseInMinutes: 30}, mention)

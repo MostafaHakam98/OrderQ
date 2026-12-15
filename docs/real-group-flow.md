@@ -276,7 +276,7 @@ remind
 ```
 
 Expect: the payment reminder for the Costa split (Heba still owes), then `@all Instapay
-reminder: 50.00 EGP to ouf.` with the link. Without `remind`, each comes once a day. Only Ouf
+reminder: 50.00 EGP to ouf.` with the link. Without `remind`, the payment reminder comes twice a day and the Instapay one once a day. Only Ouf
 can close the request with 👍, and reactions can't be played as someone else, so it stays
 open; that's expected here.
 

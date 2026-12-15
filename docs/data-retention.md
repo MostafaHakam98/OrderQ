@@ -14,7 +14,7 @@ total, shares, who has paid) as JSON. The running bot also keeps a copy in memor
 | Split and everyone has paid | 2 days after the last payment |
 | Cancelled, by the initiator or because it closed with no items | 2 days after it was cancelled |
 | Open or closed, never split | One week after it was opened |
-| Split and someone still owes | Never automatically. It stays, with a daily reminder, until everyone has paid |
+| Split and someone still owes | Never automatically. It stays, with two reminders a day, until everyone has paid |
 
 During those 2 days, removing a 👍 still marks that person unpaid again and stops the
 clock (it restarts when everyone has paid again). Prices, the total and the receipt can't
