@@ -45,7 +45,7 @@ func main() {
 	}
 
 	samples := []sample{
-		{"@OrderQ order from Lamada, close in 30 min", "", func(in api.Interpretation) string {
+		{"@Qcrumb order from Lamada, close in 30 min", "", func(in api.Interpretation) string {
 			if in.Intent != api.IntentOpenOrder || in.Restaurant != "Lamada" || in.CloseInMinutes != 30 {
 				return fmt.Sprintf("got %s %q %d", in.Intent, in.Restaurant, in.CloseInMinutes)
 			}
@@ -83,7 +83,7 @@ func main() {
 			}
 			return ""
 		}},
-		{"@OrderQ I'm marven", "", func(in api.Interpretation) string {
+		{"@Qcrumb I'm marven", "", func(in api.Interpretation) string {
 			if in.Intent != api.IntentIdentity || in.Identity == "" {
 				return fmt.Sprintf("got %s %q", in.Intent, in.Identity)
 			}

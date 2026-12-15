@@ -1,8 +1,8 @@
-# How to order with OrderQ
+# How to order with Qcrumb
 
 ## The 3 rules
 
-1. Start by mentioning the bot: `@OrderQ order from baraka, cutoff 2pm`
+1. Start by mentioning the bot: `@Qcrumb order from baraka, cutoff 2pm`
 2. Reply to the order (its first message or anyone's items) with yours, quantity first:
    `2x 3 strips spicy`. For someone else: `1x ranch sauce (hussein)`
 3. Different options, different lines: `1x 5 strips` and `1x 5 strips spicy`
@@ -12,16 +12,16 @@ bot gets the same. The rest is for whoever runs an order.
 
 ## Starting and adding
 
-On WhatsApp, type `@` and pick OrderQ, so it's a real mention. The time is optional (the
+On WhatsApp, type `@` and pick Qcrumb, so it's a real mention. The time is optional (the
 order then closes after half an hour if nobody closes it); it can be `cutoff 2pm`, `2:30`,
 `14:30` or `close in 20 mins`.
 
 Replying keeps every item with its order, even when two orders are open at once. After
-each change OrderQ shows the list; reply to it with your items too. WhatsApp only allows
+each change Qcrumb shows the list; reply to it with your items too. WhatsApp only allows
 edits for 15 minutes, so after that the next change posts a fresh list. `list` shows it
 again any time.
 
-If OrderQ had to guess about something you wrote, it tells you privately, once, how to
+If Qcrumb had to guess about something you wrote, it tells you privately, once, how to
 write it next time. The group sees nothing.
 
 ## Changing yours
@@ -33,7 +33,7 @@ lines; if you change someone else's, the closing summary says so.
 
 - `cutoff 2:30` moves the time. The cutoff is soft: items after it still count. If you
   don't close the order, it closes by itself 30 minutes after the cutoff.
-- `🔒` (or `ordering now`, `ordered`) when you place the order. OrderQ posts the numbered
+- `🔒` (or `ordering now`, `ordered`) when you place the order. Qcrumb posts the numbered
   list. You can still fix it after that, until the prices are in.
 - Send the photo of the receipt. If you are in two orders, reply to the order's first
   message with it. Items on the receipt that nobody wrote in the chat are put on you, and
@@ -43,6 +43,6 @@ lines; if you change someone else's, the closing summary says so.
 ## Paying
 
 - React 👍 to the split, or to a reminder, when you've paid. Remove it to undo.
-- Post your InstaPay link once (`https://ipn.eg/S/...`); OrderQ shows it whenever you're owed.
+- Post your InstaPay link once (`https://ipn.eg/S/...`); Qcrumb shows it whenever you're owed.
 - `Instapay 50 please` asks the group to pay you, outside an order.
-- OrderQ reminds whoever still owes once a day, so nobody else needs to.
+- Qcrumb reminds whoever still owes once a day, so nobody else needs to.

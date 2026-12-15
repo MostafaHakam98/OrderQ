@@ -216,10 +216,10 @@ The shares add up to 586.74.
 ## Act 5: Baraka, by the rules, and a tip (24/11)
 
 ```
-as hakam: @OrderQ order from baraka, cutoff 2pm
+as hakam: @Qcrumb order from baraka, cutoff 2pm
 ```
 
-(Type `@` and pick OrderQ, so it's a real mention.) Expect: 👍, a `baraka` order closing at
+(Type `@` and pick Qcrumb, so it's a real mention.) Expect: 👍, a `baraka` order closing at
 14:00.
 
 ```
@@ -244,7 +244,7 @@ Order baraka cutoff 2pm
 
 This is the old way (a copied list), still read. Expect: 👍 (Hakam's and Yasser's lines are
 the ones they sent for themselves, so they're matched, not doubled), the
-list split into `5 strips (hossam)` and `5 strips spicy (<your name>)`, and a **private** message to you from the bot: `💡 OrderQ tip for next time: put
+list split into `5 strips (hossam)` and `5 strips spicy (<your name>)`, and a **private** message to you from the bot: `💡 Qcrumb tip for next time: put
 options like spicy in the item…`. Nothing about it in the group. Send the same thing again:
 no second tip.
 
@@ -284,7 +284,7 @@ open; that's expected here.
 
 Message the bot privately, anything.
 
-Expect: `OrderQ in 3 lines:` with the three rules (start, reply with your items, options as
+Expect: `Qcrumb in 3 lines:` with the three rules (start, reply with your items, options as
 their own lines). Nothing about reposting lists.
 
 ## Done

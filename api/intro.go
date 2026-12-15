@@ -7,7 +7,7 @@ import (
 )
 
 // Name is what the bot calls itself.
-const Name = "OrderQ"
+const Name = "Qcrumb"
 
 // boldName is Name as WhatsApp shows it in bold, for the bot's own messages.
 const boldName = "*" + Name + "*"
@@ -30,7 +30,7 @@ func (svc *Service) helpText() string {
 🔒 closes it, 👍 on the split means paid.`, boldName, svc.username)
 }
 
-// tipsText is posted for "@OrderQ tips": habits that keep the receipt
+// tipsText is posted for "@Qcrumb tips": habits that keep the receipt
 // matching what people wrote.
 func tipsText() string {
 	return fmt.Sprintf(`💡 %s tips:
@@ -46,8 +46,8 @@ func tipsText() string {
 - 👍 the split once you've paid`, boldName)
 }
 
-// handleIntroRequest posts the intro when m is exactly "@OrderQ introduce
-// yourself", or the tips for "@OrderQ tips". It reports whether it handled m.
+// handleIntroRequest posts the intro when m is exactly "@Qcrumb introduce
+// yourself", or the tips for "@Qcrumb tips". It reports whether it handled m.
 func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 	if !m.MentionsBot || m.ImageID != "" {
 		return false

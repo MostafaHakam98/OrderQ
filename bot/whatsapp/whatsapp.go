@@ -31,7 +31,7 @@ import (
 )
 
 // name is how the bot refers to itself in text sent to the api, so a
-// mention like "@201001234567" reads as "@OrderQ".
+// mention like "@201001234567" reads as "@Qcrumb".
 const name = api.Name
 
 const memory = 5000 // how many recent messages to remember (for reactions and photos)
@@ -246,7 +246,7 @@ func (c *Client) convert(e *events.Message) (*api.Message, []api.Reaction) {
 			}
 		}
 	}
-	for _, u := range self { // "@201001234567" -> "@OrderQ" for the LLM
+	for _, u := range self { // "@201001234567" -> "@Qcrumb" for the LLM
 		out.Text = strings.ReplaceAll(out.Text, "@"+u, "@"+name)
 	}
 	return out, nil

@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# OrderQ
+# Qcrumb
 
 A group-chat bot that collects a food order, posts one combined list for the person
 ordering, and splits the receipt between everyone. It has no commands: it understands
@@ -73,7 +73,7 @@ unofficial, so **use a spare number**, not your personal one.
    number instead**, and enter the code (within about 2 minutes; restart for a new code).
 4. The log says `whatsapp linked`, then `started`. The session is saved in the `data` volume,
    so later restarts don't need the code.
-5. Set the bot account's WhatsApp profile name to **OrderQ**, so people find it as `@OrderQ`
+5. Set the bot account's WhatsApp profile name to **Qcrumb**, so people find it as `@Qcrumb`
    when they mention it.
 6. Add the bot's number to the group. No admin rights needed.
 
@@ -123,18 +123,18 @@ counts from that person's next order (or the next change to a split they're on).
 
 ## Use it
 
-Send "@OrderQ introduce yourself" in a group and it posts:
+Send "@Qcrumb introduce yourself" in a group and it posts:
 
-> 👋 I'm OrderQ. I combine everyone's items, split the receipt, and remind whoever still owes.
+> 👋 I'm Qcrumb. I combine everyone's items, split the receipt, and remind whoever still owes.
 >
-> OrderQ in 3 lines:
-> 1. Start by mentioning me: "@OrderQ order from baraka, cutoff 2pm"
+> Qcrumb in 3 lines:
+> 1. Start by mentioning me: "@Qcrumb order from baraka, cutoff 2pm"
 > 2. Reply to the order (its first message or anyone's items) with yours, quantity first: "2x 3 strips spicy". For someone else: "1x ranch sauce (hussein)"
 > 3. Different options, different lines: "1x 5 strips" and "1x 5 strips spicy"
 >
 > 🔒 closes it, 👍 on the split means paid.
 
-"@OrderQ tips" posts a short list of habits that keep the receipt matching the order.
+"@Qcrumb tips" posts a short list of habits that keep the receipt matching the order.
 
 Any private message gets the same 3 rules; [docs/how-to-order.md](docs/how-to-order.md),
 to share with the group, has them with a reference for whoever runs an order. They ask
