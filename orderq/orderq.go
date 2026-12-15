@@ -451,8 +451,8 @@ func (s *Store) syncOrder(ctx context.Context, id int64, data []byte) error {
 	if m == nil {
 		body := map[string]any{"restaurant": rid, "delivery_fee": "0", "tip": "0", "service_fee": "0",
 			"fee_split_rule": "custom", "is_private": true}
-		if !o.ClosesAt.IsZero() {
-			body["cutoff_time"] = o.ClosesAt.UTC().Format(time.RFC3339)
+		if c := cutoffTime(o.ClosesAt); c != nil {
+			body["cutoff_time"] = c
 		}
 		var out struct {
 			ID int64 `json:"id"`
@@ -467,10 +467,7 @@ func (s *Store) syncOrder(ctx context.Context, id int64, data []byte) error {
 		s.log.Debug("orderq: order mirrored", "order_id", id, "remote", m.Remote)
 	}
 	if m.Restaurant != restaurant || !m.Cutoff.Equal(o.ClosesAt) {
-		body := map[string]any{"restaurant": rid, "cutoff_time": nil}
-		if !o.ClosesAt.IsZero() {
-			body["cutoff_time"] = o.ClosesAt.UTC().Format(time.RFC3339)
-		}
+		body := map[string]any{"restaurant": rid, "cutoff_time": cutoffTime(o.ClosesAt)}
 		if err := s.c.do(ctx, http.MethodPatch, fmt.Sprintf("/orders/%d/", m.Remote), body, nil); err != nil {
 			return err
 		}
@@ -992,6 +989,16 @@ func decimal(p int64) string {
 		sign, p = "-", -p
 	}
 	return fmt.Sprintf("%s%d.%02d", sign, p/100, p%100)
+}
+
+// cutoffTime is an order's cutoff as OrderQ takes it: none once it has
+// passed, since OrderQ refuses a cutoff in the past (as when a split goes on
+// a new order after OrderQ locked or closed the first at its cutoff).
+func cutoffTime(t time.Time) any {
+	if t.IsZero() || !t.After(time.Now()) {
+		return nil
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func paidAt(paid bool) any {

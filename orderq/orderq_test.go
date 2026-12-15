@@ -373,6 +373,22 @@ func TestMirror(t *testing.T) {
 		t.Fatalf("mirror rows left: %v", left)
 	}
 
+	// A split after the cutoff on a new order (OrderQ locked or closed the
+	// first one): OrderQ refuses a past cutoff, so the new one has none.
+	late := &api.Order{ChatID: "g", Restaurant: restaurant, InitiatorID: "1", InitiatorName: "Islam", Status: api.StatusSplit,
+		CreatedAt: time.Now().Add(-2 * time.Hour), ClosesAt: time.Now().Add(-90 * time.Minute), Total: 5000,
+		Shares: []*api.Share{{Key: "n:amged", Name: "amged", Amount: 5000, Items: []*api.ShareItem{
+			{Item: "sauce gebna", Units: big.NewRat(1, 1), Cost: big.NewRat(5000, 1)}}}}}
+	lid := save(0, late)
+	pass()
+	if r, err := get(s.sent[lid].Remote); err != nil || r.Status != "ORDERED" || len(r.Payments) != 1 {
+		t.Fatalf("split after the cutoff: %+v %v", r, err)
+	}
+	if err := s.DeleteOrder(lid); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+
 	// Deleted while the bot was stopped: removed at the next start.
 	g := &api.Order{ChatID: "g", Restaurant: restaurant, Status: api.StatusOpen, CreatedAt: time.Now()}
 	gid := save(0, g)
