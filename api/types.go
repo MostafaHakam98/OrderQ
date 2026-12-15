@@ -98,8 +98,9 @@ type Order struct {
 	// ReceiptRemindedAt is when the initiator was last reminded privately to
 	// send the receipt of the closed order; zero while not yet.
 	ReceiptRemindedAt time.Time `json:"receipt_reminded_at,omitzero"`
-	// AskedRemindAt is when the initiator last had the payment reminder
-	// posted by sending the bot "remind" privately; zero while never.
+	// AskedRemindAt is when the payment reminder was last posted because
+	// someone owed in the chat sent the bot "remind" privately; zero while
+	// never.
 	AskedRemindAt time.Time `json:"asked_remind_at,omitzero"`
 }
 

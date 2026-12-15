@@ -22,8 +22,8 @@ func (h *harness) groupReminders() []string {
 	return out
 }
 
-// "remind" sent privately by whoever is owed posts the order's payment
-// reminder in the group, at most once an hour, and tells them privately.
+// "remind" sent privately by a group member posts the group's payment
+// reminders, at most once an hour, and tells them privately.
 func TestAskRemindByInitiator(t *testing.T) {
 	h := newHarness(t)
 	o := h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("omar")})
@@ -34,7 +34,7 @@ func TestAskRemindByInitiator(t *testing.T) {
 	if len(rems) != 1 || !strings.Contains(rems[0], "• omar: 100.00") {
 		t.Fatalf("group reminders: %q", rems)
 	}
-	if got := h.privateTo("dm:" + aloush.ID); len(got) != 1 || got[0] != "📣 Reminded the group about the Costa order: 1 still owe." {
+	if got := h.privateTo("dm:" + aloush.ID); len(got) != 1 || got[0] != "📣 Reminded the group: Costa (1 still owe)." {
 		t.Fatalf("private reply: %q", got)
 	}
 	if h.b.nextReminder != scheduled || o.AskedRemindAt.IsZero() {
@@ -47,7 +47,7 @@ func TestAskRemindByInitiator(t *testing.T) {
 	if rems := h.groupReminders(); len(rems) != 1 {
 		t.Fatalf("reminded twice in an hour: %q", rems)
 	}
-	if got := h.privateTo("dm:" + aloush.ID); len(got) != 2 || got[1] != "The Costa order was reminded at 12:00. You can remind again at 13:00." {
+	if got := h.privateTo("dm:" + aloush.ID); len(got) != 2 || got[1] != "The group was reminded at 12:00. You can remind again at 13:00." {
 		t.Fatalf("private reply: %q", got)
 	}
 
@@ -60,21 +60,56 @@ func TestAskRemindByInitiator(t *testing.T) {
 	}
 }
 
-// Only whoever is owed can ask: anyone else, or once everyone has paid, gets a
-// private answer and nothing is posted. Other private messages still get help.
-func TestAskRemindNothingOwed(t *testing.T) {
+// The reminders are about every order people still owe on in the group, not
+// only the asker's, and the hour counts for the whole group.
+func TestAskRemindAllOrders(t *testing.T) {
 	h := newHarness(t)
 	h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("omar")})
-	h.say(omar, nil, privately("remind"))
-	if rems := h.groupReminders(); len(rems) != 0 {
-		t.Fatalf("someone not owed had the group reminded: %q", rems)
+	h.say(islam, &Interpretation{Intent: IntentOpenOrder, Confident: true, Restaurant: "Lamada"}, mention)
+	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
+	h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, 20}}, Total: 20})
+	if lamada := h.b.orders[len(h.b.orders)-1]; !owes(lamada) {
+		t.Fatalf("Lamada not split: %s", lamada.Status)
 	}
-	if got := h.privateTo("dm:" + omar.ID); len(got) != 1 || !strings.HasPrefix(got[0], "Nobody owes you") {
+
+	h.say(aloush, nil, privately("remind"))
+	rems := h.groupReminders()
+	if len(rems) != 2 || !strings.Contains(rems[0], "Costa") || !strings.Contains(rems[1], "Lamada") {
+		t.Fatalf("group reminders: %q", rems)
+	}
+	if got := h.privateTo("dm:" + aloush.ID); len(got) != 1 || got[0] != "📣 Reminded the group: Costa (1 still owe), Lamada (1 still owe)." {
+		t.Fatalf("private reply: %q", got)
+	}
+	h.now = h.now.Add(10 * time.Minute)
+	h.say(islam, nil, privately("remind"))
+	if rems := h.groupReminders(); len(rems) != 2 {
+		t.Fatalf("group reminded again within the hour: %q", rems)
+	}
+}
+
+// Any member can ask, even one in no order; someone the bot doesn't know in
+// the group gets a private answer and nothing is posted. Other private
+// messages still get help.
+func TestAskRemindMembersOnly(t *testing.T) {
+	h := newHarness(t)
+	h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("omar")})
+	h.say(omar, nil, privately("remind")) // omar never wrote in the group
+	if rems := h.groupReminders(); len(rems) != 0 {
+		t.Fatalf("someone not in the group had it reminded: %q", rems)
+	}
+	if got := h.privateTo("dm:" + omar.ID); len(got) != 1 || !strings.HasPrefix(got[0], "Nobody owes anything in your groups") {
 		t.Fatalf("private reply: %q", got)
 	}
 	h.say(omar, nil, privately("remind me later"))
 	if got := h.privateTo("dm:" + omar.ID); len(got) != 2 || !strings.Contains(got[1], `Send me "remind" here`) {
 		t.Fatalf("help: %q", got)
+	}
+
+	h.say(ali, nil, text("hi all")) // a member, in no order
+	h.say(ali, nil, privately("remind"))
+	if rems := h.groupReminders(); len(rems) != 1 {
+		t.Fatalf("member's ask not posted: %q", rems)
 	}
 }
 

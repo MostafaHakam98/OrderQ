@@ -46,4 +46,4 @@ lines; if you change someone else's, the closing summary says so.
 - Post your InstaPay link once (`https://ipn.eg/S/...`); Qcrumb shows it whenever you're owed.
 - `Instapay 50 please` asks the group to pay you, outside an order.
 - Qcrumb reminds whoever still owes twice a day (afternoon and night), so nobody else needs to.
-- Still owed? Send Qcrumb `remind` in a private chat to remind the group now (once an hour).
+- Someone hasn't paid? Send Qcrumb `remind` in a private chat to remind the group now (once an hour).
