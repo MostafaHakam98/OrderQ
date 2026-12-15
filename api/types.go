@@ -98,6 +98,9 @@ type Order struct {
 	// ReceiptRemindedAt is when the initiator was last reminded privately to
 	// send the receipt of the closed order; zero while not yet.
 	ReceiptRemindedAt time.Time `json:"receipt_reminded_at,omitzero"`
+	// AskedRemindAt is when the initiator last had the payment reminder
+	// posted by sending the bot "remind" privately; zero while never.
+	AskedRemindAt time.Time `json:"asked_remind_at,omitzero"`
 }
 
 // PendingReceipt is a receipt as the model read it. Its candidates are kept
@@ -136,7 +139,11 @@ type Message struct {
 	// Telegram @usernames are only in Text; the api reads those itself.
 	Mentions []Member
 	Private  bool
-	ImageID  string // a photo attached to the message (fetched only if needed)
+	// FromAlt is, in a private chat, the sender's other account id when the
+	// platform has two (WhatsApp: phone number and LID), since a group may
+	// know them by either.
+	FromAlt string
+	ImageID string // a photo attached to the message (fetched only if needed)
 	// quiet: a message nobody addressed to the bot, read only because it
 	// reads every message. Nothing that goes wrong with it is shown.
 	quiet bool

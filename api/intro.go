@@ -71,8 +71,9 @@ func (svc *Service) handleIntroRequest(ctx context.Context, m Message) bool {
 	return true
 }
 
-// help answers a private message with what the bot does.
+// help answers a private message with what the bot does, and how to have a
+// payment reminder posted (see handleAskRemind).
 func (svc *Service) help(ctx context.Context, m Message) {
 	svc.log.Info("sent help")
-	svc.send(ctx, m.ChatID, svc.helpText())
+	svc.send(ctx, m.ChatID, svc.helpText()+"\n\nPeople still owe you? Send me \"remind\" here and I'll remind them in the group (once an hour).")
 }

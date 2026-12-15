@@ -205,13 +205,14 @@ func (svc *Service) remindChat(ctx context.Context, chatID string) bool {
 }
 
 // remindOrder sends the payment reminder of one order, mentioning who owes.
-func (svc *Service) remindOrder(ctx context.Context, o *Order, payLink string) {
+// It reports whether it was sent.
+func (svc *Service) remindOrder(ctx context.Context, o *Order, payLink string) bool {
 	var ids []string
 	text, listed := reminderText(o, svc.initiator(o), svc.shareMention(o, &ids), payLink)
 	id, err := svc.msg.SendMentions(ctx, o.ChatID, text, ids, false)
 	if err != nil {
-		svc.log.Error("send payment reminder failed", "chat", o.ChatID, "order", o.ref(), "impact", "no reminder for this order today", "err", err)
-		return
+		svc.log.Error("send payment reminder failed", "chat", o.ChatID, "order", o.ref(), "impact", "no reminder for this order this time", "err", err)
+		return false
 	}
 	svc.log.Info("payment reminder sent", "chat", o.ChatID, "order", o.ref(), "unpaid", len(listed),
 		"mentioned", len(ids), "reminder_msg", id)
@@ -219,4 +220,5 @@ func (svc *Service) remindOrder(ctx context.Context, o *Order, payLink string) {
 		s.Reminders = append(s.Reminders, id)
 	}
 	svc.save(o)
+	return true
 }

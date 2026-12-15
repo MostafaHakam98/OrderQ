@@ -186,7 +186,9 @@ never sent to Gemini. Unpaid shares get two reminders a day, at a random time be
 transfer the money to and their payment link if saved; a 👍 on it marks the reactor's
 shares of that order paid. On WhatsApp the split and the reminder mention everyone who
 still owes and can be matched to an account (others are listed by the name written in the
-order); on Telegram they use @usernames. When a closed order still has no receipt (or typed prices) two hours after
+order); on Telegram they use @usernames. Whoever is owed on an order can also send the bot
+"remind" privately: it posts that order's reminder in the group right away (at most once an
+hour per order; the scheduled ones still go out), and answers privately. When a closed order still has no receipt (or typed prices) two hours after
 closing, its initiator gets a private reminder to send it, repeated with the payment reminder
 until it's priced. The bot loads a WhatsApp group's member list when it first works there
 (and hourly after), so written names match people who never spoke (by full name, first name

@@ -167,8 +167,31 @@ func (c *Client) dispatch(ctx context.Context, e *events.Message, h api.Handler)
 		h.HandleReaction(ctx, r)
 	}
 	if in != nil {
+		if in.Private {
+			in.FromAlt = c.altID(ctx, e.Info.Sender, e.Info.SenderAlt)
+		}
 		h.HandleMessage(ctx, *in)
 	}
+}
+
+// altID is the sender's other account id: their LID for a phone number, or
+// the reverse, from the message or else this device's store; "" if unknown.
+func (c *Client) altID(ctx context.Context, sender, alt types.JID) string {
+	if !alt.IsEmpty() {
+		return alt.ToNonAD().String()
+	}
+	var other types.JID
+	var err error
+	switch sender.Server {
+	case types.DefaultUserServer:
+		other, err = c.cli.Store.LIDs.GetLIDForPN(ctx, sender.ToNonAD())
+	case types.HiddenUserServer:
+		other, err = c.cli.Store.LIDs.GetPNForLID(ctx, sender.ToNonAD())
+	}
+	if err != nil || other.IsEmpty() {
+		return ""
+	}
+	return other.ToNonAD().String()
 }
 
 // isPerson says whether chat is a one-to-one chat with someone.

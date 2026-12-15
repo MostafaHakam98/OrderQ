@@ -137,7 +137,9 @@ func (svc *Service) HandleMessage(ctx context.Context, m Message) {
 		return
 	}
 	if m.Private {
-		svc.help(ctx, m)
+		if !svc.handleAskRemind(ctx, m) {
+			svc.help(ctx, m)
+		}
 		return
 	}
 	svc.orient(ctx, m.ChatID)
