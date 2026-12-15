@@ -327,6 +327,17 @@ func TestFullLamadaFlow(t *testing.T) {
 	if byName["marven"].Paid {
 		t.Fatal("removing 👍 didn't mark unpaid")
 	}
+	// Any skin tone pays, and switching 👍 to another tone (WhatsApp sends the
+	// old one removed, then the new one) leaves it paid.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: "👍🏽", Added: true})
+	if !byName["marven"].Paid {
+		t.Fatal("👍🏽 didn't mark paid")
+	}
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: "👍🏽", Added: false})
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: marv, Emoji: "👍🏿", Added: true})
+	if !byName["marven"].Paid {
+		t.Fatal("switching tones left it unpaid")
+	}
 
 	// Items were learned, under a key that case and invisible characters
 	// from copy-pastes don't change.

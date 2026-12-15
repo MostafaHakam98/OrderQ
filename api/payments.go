@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 )
 
 // postSplit computes the shares of a priced order and posts the split
@@ -148,6 +149,7 @@ func (svc *Service) reaction(ctx context.Context, r Reaction) {
 	if r.From.ID == "" {
 		return
 	}
+	r.Emoji = baseEmoji(r.Emoji) // 👍🏽 pays like 👍
 	svc.orient(ctx, r.ChatID)
 	svc.remember(r.ChatID, r.From)
 	if svc.closeRequest(r) || r.Emoji != ReactOK {
@@ -181,12 +183,25 @@ func (svc *Service) reaction(ctx context.Context, r Reaction) {
 	}
 }
 
+// baseEmoji is emoji without skin tones or the emoji presentation selector.
+func baseEmoji(emoji string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\uFE0F' || (r >= 0x1F3FB && r <= 0x1F3FF) {
+			return -1
+		}
+		return r
+	}, emoji)
+}
+
 // sharesOf is m's shares of o: those with their account (their own lines,
 // and written names linked to them), else the only one whose written name is
 // linked to them or fits them (which it then claims).
 func (svc *Service) sharesOf(ctx context.Context, o *Order, m Member) []*Share {
 	if own := slices.DeleteFunc(slices.Clone(o.Shares), func(s *Share) bool { return s.AccountID != m.ID }); len(own) > 0 {
 		return own
+	}
+	if m.Name == "" && m.Username == "" {
+		m = svc.member(o.ChatID, m.ID) // a reaction may come without the profile name
 	}
 	links := svc.nameLinks(o.ChatID)
 	var match *Share
@@ -251,14 +266,14 @@ func (svc *Service) SetPaid(ctx context.Context, orderID int64, shareKey string,
 // The initiator's shares stay paid: they paid the restaurant.
 // via says which message the 👍 was on, for the log.
 func (svc *Service) setPaid(ctx context.Context, o *Order, shares []*Share, paid bool, via string) {
-	changed := 0
+	var changed []string
 	for _, s := range shares {
 		if s.Paid != paid && s.AccountID != o.InitiatorID {
 			s.Paid = paid
-			changed++
+			changed = append(changed, s.Key)
 		}
 	}
-	if changed == 0 {
+	if len(changed) == 0 {
 		return
 	}
 	svc.save(o)
@@ -266,7 +281,7 @@ func (svc *Service) setPaid(ctx context.Context, o *Order, shares []*Share, paid
 	if !paid {
 		event = "marked unpaid"
 	}
-	svc.log.Info(event, "order", o.ref(), "shares", changed, "via", via, "unpaid", unpaid(o))
+	svc.log.Info(event, "order", o.ref(), "shares", strings.Join(changed, ","), "via", via, "unpaid", unpaid(o))
 	svc.showSplit(ctx, o, "split message shows old payments")
 }
 

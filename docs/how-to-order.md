@@ -42,7 +42,7 @@ lines; if you change someone else's, the closing summary says so.
 
 ## Paying
 
-- React 👍 to the split, or to a reminder, when you've paid. Remove it to undo.
+- React 👍 (any skin tone) to the split, or to a reminder, when you've paid. Remove it to undo.
 - Post your InstaPay link once (`https://ipn.eg/S/...`); Qcrumb shows it whenever you're owed.
 - `Instapay 50 please` asks the group to pay you, outside an order.
 - Qcrumb reminds whoever still owes twice a day (afternoon and night), so nobody else needs to.

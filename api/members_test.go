@@ -175,3 +175,16 @@ func TestTwoSharesOfOnePerson(t *testing.T) {
 		t.Fatalf("split:\n%s", split)
 	}
 }
+
+// A 👍 that comes without the profile name (as reactions sometimes do) still
+// matches the written name, by the name the member list has for them.
+func TestThumbsUpWithoutName(t *testing.T) {
+	h := newHarness(t)
+	gawad := Member{ID: "117248412925969@lid", Name: "Gawad"}
+	h.b.msg = &rosterChat{mentioner: &mentioner{fakeMessenger: h.msg}, members: []Member{aloush, gawad}}
+	o := h.splitOrder(ItemLine{Item: "latte", Qty: 1, Names: names("gawad")})
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: Member{ID: gawad.ID}, Emoji: "👍🏽", Added: true})
+	if s := o.Shares[0]; !s.Paid || s.AccountID != gawad.ID {
+		t.Fatalf("share: %+v", s)
+	}
+}
