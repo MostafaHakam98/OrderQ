@@ -475,14 +475,20 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 	}
 
 	// Reminders: twice a day, once between 15:00 and 18:00 and once between
-	// 22:00 and 23:00 Cairo time.
+	// 22:00 and 23:00 Cairo time, each followed right away by the chat's
+	// Instapay reminders.
+	h.say(ali, nil, func(m *Message) { m.Text = "Instapay 20 please" })
 	sentBefore := len(h.msg.sent)
 	start := h.now
 	h.tickUntil(start.Add(72 * time.Hour))
 	var at []time.Time
-	for _, s := range h.msg.sent[sentBefore:] {
+	sent := h.msg.sent[sentBefore:]
+	for i, s := range sent {
 		if !strings.HasPrefix(s.text, "Payment reminder") {
 			continue
+		}
+		if i+1 == len(sent) || !strings.HasPrefix(sent[i+1].text, "@all Instapay reminder: 20.00 EGP") || !sent[i+1].at.Equal(s.at) {
+			t.Fatalf("payment reminder at %v not followed by the Instapay one", s.at)
 		}
 		at = append(at, s.at.In(h.b.loc))
 		if !strings.Contains(s.text, "• Ali: 30.00\n\nTransfer to @islam_a\n") {

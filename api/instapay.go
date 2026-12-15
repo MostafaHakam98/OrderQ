@@ -13,15 +13,12 @@ import (
 
 // An Instapay request is a message like "Instapay 50 please 🍩" or
 // "Instapay @youssef_ouf ya shbab": someone asking the group to pay them (or
-// the person mentioned). The bot reminds the group once a day (requestEvery),
-// during the day, until the payee reacts 👍 to the request or to one of the
-// reminders. The person who sent it can close it the same way. Once the bot
-// is in a group, it is the one reminding: nobody else needs to.
-const (
-	requestEvery    = 24 * time.Hour
-	requestDayStart = 10 // reminders only between 10:00 and 22:00 (bot location)
-	requestDayEnd   = 22
-)
+// the person mentioned). The bot reminds the group with the payment reminders
+// (see reminderWindows), once the request is requestWait old, until the payee
+// reacts 👍 to the request or to one of the reminders. The person who sent it
+// can close it the same way. Once the bot is in a group, it is the one
+// reminding: nobody else needs to.
+const requestWait = 2 * time.Hour
 
 var (
 	instapayRe = regexp.MustCompile(`(?i)^\s*(?:insta\s*pay|انستا\s*باي)(?:$|[^\p{L}\p{N}])`)
@@ -42,7 +39,6 @@ type Request struct {
 	Payee     Member    `json:"payee"`            // who gets paid and closes it
 	Amount    int64     `json:"amount,omitempty"` // piasters; 0 = not given
 	CreatedAt time.Time `json:"created_at"`
-	NextAt    time.Time `json:"next_at"`
 	Reminders []string  `json:"reminders,omitempty"` // msg ids of the bot's reminders
 }
 
@@ -66,41 +62,25 @@ func (svc *Service) handleInstapay(ctx context.Context, m Message) bool {
 			r.Amount = piasters(v)
 		}
 	}
-	r.NextAt = svc.requestTime(r.CreatedAt.Add(requestEvery))
 	svc.requests = append(svc.requests, r)
 	svc.saveRequest(r)
-	svc.log.Info("instapay request opened", "request", r.ID, "payee_mentioned", mentioned, "has_amount", r.Amount > 0, "next_at", r.NextAt)
+	svc.log.Info("instapay request opened", "request", r.ID, "payee_mentioned", mentioned, "has_amount", r.Amount > 0)
 	svc.react(ctx, m.ChatID, m.MsgID, ReactOK)
 	return true
 }
 
-// requestTime moves t into reminder hours: a time at night becomes 10:00.
-func (svc *Service) requestTime(t time.Time) time.Time {
-	l := t.In(svc.loc)
-	start := time.Date(l.Year(), l.Month(), l.Day(), requestDayStart, 0, 0, 0, svc.loc)
-	switch {
-	case l.Hour() < requestDayStart:
-		return start
-	case l.Hour() >= requestDayEnd:
-		return start.AddDate(0, 0, 1)
-	}
-	return t
-}
-
-// remindRequests posts the reminders that are due.
-func (svc *Service) remindRequests(ctx context.Context, now time.Time) {
+// remindRequests posts the reminders of one chat's requests that are at
+// least requestWait old, with the scheduled payment reminders.
+func (svc *Service) remindRequests(ctx context.Context, chatID string, now time.Time) {
 	for _, r := range svc.requests {
-		if now.Before(r.NextAt) {
-			continue
+		if r.ChatID == chatID && !now.Before(r.CreatedAt.Add(requestWait)) {
+			svc.sendRequestReminder(ctx, r)
 		}
-		r.NextAt = svc.requestTime(now.Add(requestEvery))
-		svc.sendRequestReminder(ctx, r)
-		svc.saveRequest(r) // NextAt, even if sending failed
 	}
 }
 
 // remindRequestsNow posts every request reminder for one chat now, without
-// moving the schedule (the dev "remind" command). It reports whether it sent any.
+// waiting for requestWait (the dev "remind" command). It reports whether it sent any.
 func (svc *Service) remindRequestsNow(ctx context.Context, chatID string) bool {
 	sent := false
 	for _, r := range svc.requests {
@@ -125,12 +105,12 @@ func (svc *Service) sendRequestReminder(ctx context.Context, r *Request) {
 	}
 	id, err := svc.msg.SendMentions(ctx, r.ChatID, requestText(r, who, svc.payLinks(r.ChatID)[r.Payee.ID]), ids, true)
 	if err != nil {
-		svc.log.Error("send instapay reminder failed", "request", r.ID, "chat", r.ChatID, "impact", "reminder skipped until next_at", "next_at", r.NextAt, "err", err)
+		svc.log.Error("send instapay reminder failed", "request", r.ID, "chat", r.ChatID, "impact", "reminder skipped until the next payment reminder", "err", err)
 		return
 	}
 	r.Reminders = append(r.Reminders, id)
 	svc.saveRequest(r)
-	svc.log.Info("instapay reminder sent", "request", r.ID, "chat", r.ChatID, "reminder_msg", id, "count", len(r.Reminders), "next_at", r.NextAt)
+	svc.log.Info("instapay reminder sent", "request", r.ID, "chat", r.ChatID, "reminder_msg", id, "count", len(r.Reminders))
 }
 
 // closeRequest closes the request a 👍 is on, if the reaction is from its

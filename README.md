@@ -207,9 +207,9 @@ else's, that person ordered: they become the order's initiator, and everyone pay
 
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay
-@youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder once a
-day, between 10:00 and 22:00 (Cairo), until the person being paid reacts 👍 to the request or a
-reminder. The sender can close it the same way.
+@youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder with each
+payment reminder (twice a day) once the request is 2 hours old, until the person being paid
+reacts 👍 to the request or a reminder. The sender can close it the same way.
 
 ## Check the LLM
 

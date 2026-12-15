@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -13,7 +14,7 @@ const (
 	settledFor = 2 * 24 * time.Hour
 )
 
-// Tick runs the timed jobs: auto-close, the payment reminders, Instapay and
+// Tick runs the timed jobs: auto-close, the payment and Instapay reminders,
 // receipt reminders, and deleting settled or expired orders.
 // Call it every few seconds.
 func (svc *Service) Tick(ctx context.Context) {
@@ -44,8 +45,6 @@ func (svc *Service) Tick(ctx context.Context) {
 		svc.nextReminder = svc.pickReminder(svc.reminderWindowEnd(now)) // once per window
 		svc.log.Info("next payment reminder", "at", svc.nextReminder)
 	}
-
-	svc.remindRequests(ctx, now)
 
 	for _, o := range svc.orders {
 		if waitsForReceipt(o) && o.ReceiptRemindedAt.IsZero() && !now.Before(o.ClosedAt.Add(receiptWait)) {
@@ -138,17 +137,26 @@ func (svc *Service) reminderWindowEnd(t time.Time) time.Time {
 	return t
 }
 
-// remind sends the payment reminder to every chat where someone owes,
-// and reminds again the initiators of closed orders still without a receipt.
+// remind sends every chat its payment reminders and, right after them, its
+// Instapay reminders, and reminds again the initiators of closed orders still
+// without a receipt.
 func (svc *Service) remind(ctx context.Context) {
-	seen := map[string]bool{}
+	now := svc.now()
+	var chats []string
 	for _, o := range svc.orders {
-		if owes(o) && !seen[o.ChatID] {
-			seen[o.ChatID] = true
-			svc.remindChat(ctx, o.ChatID)
+		if owes(o) && !slices.Contains(chats, o.ChatID) {
+			chats = append(chats, o.ChatID)
 		}
 	}
-	now := svc.now()
+	for _, r := range svc.requests {
+		if !slices.Contains(chats, r.ChatID) {
+			chats = append(chats, r.ChatID)
+		}
+	}
+	for _, chatID := range chats {
+		svc.remindChat(ctx, chatID)
+		svc.remindRequests(ctx, chatID, now)
+	}
 	for _, o := range svc.orders {
 		if waitsForReceipt(o) && !o.ReceiptRemindedAt.IsZero() && !now.Before(o.ReceiptRemindedAt.Add(receiptAgain)) {
 			svc.remindReceipt(ctx, o)

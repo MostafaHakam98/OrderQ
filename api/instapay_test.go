@@ -43,12 +43,15 @@ func TestInstapayAmountClosedBySender(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 
-	// First reminder a day later.
-	h.tickUntil(h.now.Add(23*time.Hour + 55*time.Minute))
+	// The first reminder goes out with the payment reminder, in the 15:00-18:00
+	// window (the request is over 2 hours old by then), and not before.
+	h.b.Tick(context.Background())
+	next := h.b.nextReminder
+	h.tickUntil(next.Add(-5 * time.Minute))
 	if n := len(h.reminders()); n != 0 {
-		t.Fatalf("%d reminders before a day", n)
+		t.Fatalf("%d reminders before the payment reminder", n)
 	}
-	h.tickUntil(h.now.Add(10 * time.Minute)) // 15:05
+	h.tickUntil(next.Add(5 * time.Minute))
 	rems := h.reminders()
 	if len(rems) != 1 || !strings.Contains(rems[0].text, "50.00 EGP to @islam_a") {
 		t.Fatalf("reminders: %+v", rems)
@@ -67,7 +70,7 @@ func TestInstapayAmountClosedBySender(t *testing.T) {
 	if stored, _ := h.st.LoadRequests(); len(stored) != 0 {
 		t.Fatal("closed request still in the database")
 	}
-	h.tickUntil(h.now.Add(6 * time.Hour))
+	h.tickUntil(h.now.Add(24 * time.Hour))
 	if n := len(h.reminders()); n != 1 {
 		t.Fatalf("%d reminders after closing", n)
 	}
@@ -81,7 +84,7 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 	if r.Amount != 0 || r.Payee.ID != "7" {
 		t.Fatalf("request: %+v", r)
 	}
-	h.tickUntil(h.now.Add(24 * time.Hour))
+	h.tickUntil(h.now.Add(6 * time.Hour)) // 18:00: one payment reminder window
 	if rems := h.reminders(); len(rems) != 1 || !strings.HasPrefix(rems[0].text, "@all Instapay reminder: to @youssef_ouf") {
 		t.Fatalf("reminders: %+v", rems)
 	}
@@ -121,28 +124,29 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 	}
 }
 
-func TestInstapayQuietHoursAndRestart(t *testing.T) {
+func TestInstapayWaitAndRestart(t *testing.T) {
 	h := newHarness(t)
-	h.now = h.now.Add(10*time.Hour + 30*time.Minute) // 22:30 Cairo: a day later is too late
+	h.now = h.now.Add(10*time.Hour + 30*time.Minute) // 22:30 Cairo, inside the 22:00-23:00 window
 	h.say(islam, nil, text("انستا باي ٧٥"))
 	r := h.b.requests[0]
 	if r.Amount != 7500 {
 		t.Fatalf("arabic: %+v", r)
 	}
-	if got := r.NextAt.In(h.b.loc); got.Day() != 5 || got.Hour() != 10 || got.Minute() != 0 {
-		t.Fatalf("next reminder at %v, want 5 Dec 10:00", got)
-	}
-
 	// Survives a restart.
 	h.restart()
 	if len(h.b.requests) != 1 || h.b.requests[0].Amount != 7500 {
 		t.Fatalf("after restart: %+v", h.b.requests)
 	}
 
-	// Once a day, never at night: 5, 6 and 7 Dec at 10:00.
-	h.tickUntil(time.Date(2026, 12, 7, 10, 30, 0, 0, h.b.loc))
-	if n := len(h.reminders()); n != 3 {
-		t.Fatalf("%d reminders, want 3", n)
+	// Too new for tonight's window; then twice a day with the payment
+	// reminders: 4 and 5 Dec, 15:00-18:00 and 22:00-23:00.
+	h.tickUntil(time.Date(2026, 12, 4, 0, 0, 0, 0, h.b.loc))
+	if n := len(h.reminders()); n != 0 {
+		t.Fatalf("%d reminders within 2 hours", n)
+	}
+	h.tickUntil(time.Date(2026, 12, 5, 23, 30, 0, 0, h.b.loc))
+	if n := len(h.reminders()); n != 4 {
+		t.Fatalf("%d reminders, want 4", n)
 	}
 }
 
