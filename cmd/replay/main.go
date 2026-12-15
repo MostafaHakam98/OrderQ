@@ -109,6 +109,10 @@ func (c *chat) EditText(_ context.Context, _, id, text string) error {
 	return nil
 }
 
+func (c *chat) EditMentions(ctx context.Context, chatID, id, text string, _ []string) error {
+	return c.EditText(ctx, chatID, id, text)
+}
+
 func (c *chat) React(_ context.Context, _, id, emoji string) error {
 	c.out("reacts %s to %s", emoji, id)
 	return nil

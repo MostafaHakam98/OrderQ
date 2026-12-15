@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -162,8 +163,16 @@ func TestReceiptWithSomeoneElsesLink(t *testing.T) {
 	}
 	split := h.lastSent().text
 	if o.InitiatorID != ali.ID || !strings.Contains(split, "Pay Ali here: "+link) ||
-		!strings.Contains(split, "✓ Ali: 20.00 (paid)") || !strings.Contains(split, "• Islam Ahmed: 30.00") {
+		!strings.Contains(split, "✓ Ali: 20.00 (paid)") || !strings.Contains(split, "• @islam_a: 30.00") {
 		t.Fatalf("initiator %s, split:\n%s", o.InitiatorID, split)
+	}
+	if !slices.Equal(h.msg.ids, []string{islam.ID}) { // who owes, not Ali, who paid
+		t.Fatalf("split mentions %v", h.msg.ids)
+	}
+	// Once Islam pays, the edit shows him paid and mentions nobody.
+	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: islam, Emoji: ReactOK, Added: true})
+	if edit := h.msg.edits[o.SplitMsgID]; !strings.Contains(edit, "✓ Islam Ahmed: 30.00 (paid)") || len(h.msg.ids) != 0 {
+		t.Fatalf("split edited to mention %v:\n%s", h.msg.ids, edit)
 	}
 
 	// Kept across a restart.

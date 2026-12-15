@@ -69,6 +69,11 @@ func (f *fakeMessenger) SendMentions(ctx context.Context, chat, text string, ids
 	return f.SendText(ctx, chat, text)
 }
 
+func (f *fakeMessenger) EditMentions(ctx context.Context, chat, id, text string, ids []string) error {
+	f.ids = ids
+	return f.EditText(ctx, chat, id, text)
+}
+
 type fakeLLM struct {
 	next     []Interpretation
 	calls    []Context

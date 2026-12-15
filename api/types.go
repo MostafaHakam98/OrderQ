@@ -169,6 +169,9 @@ type Chat interface {
 	// SendMentions sends text that mentions the accounts in ids, and everyone
 	// in the chat if all is set, as far as the platform can.
 	SendMentions(ctx context.Context, chatID, text string, ids []string, all bool) (msgID string, err error)
+	// EditMentions edits a message to text that mentions the accounts in ids,
+	// so mentions written with MentionText stay mentions.
+	EditMentions(ctx context.Context, chatID, msgID, text string, ids []string) error
 }
 
 // Roster is optional for a Chat: it lists the members of a group, so the bot

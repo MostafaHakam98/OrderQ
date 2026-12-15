@@ -396,6 +396,16 @@ func (c *Client) EditText(ctx context.Context, chatID, msgID, text string) error
 	return err
 }
 
+func (c *Client) EditMentions(ctx context.Context, chatID, msgID, text string, ids []string) error {
+	c.stopTyping(chatID)
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return err
+	}
+	_, err = c.cli.SendMessage(ctx, jid, c.cli.BuildEdit(jid, msgID, mentionMessage(text, ids, c.self(), false)))
+	return err
+}
+
 // React reacts to a message the bot has seen.
 func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 	c.stopTyping(chatID)

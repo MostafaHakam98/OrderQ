@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 )
 
@@ -192,20 +191,7 @@ func (svc *Service) remindChat(ctx context.Context, chatID string) bool {
 // remindOrder sends the payment reminder of one order, mentioning who owes.
 func (svc *Service) remindOrder(ctx context.Context, o *Order, payLink string) {
 	var ids []string
-	debtor := func(s *Share) string {
-		if s.AccountID == "" || isDevAccount(s.AccountID) { // nobody to mention: the name as written
-			return atName(Member{Name: s.Name, Username: s.Username})
-		}
-		m, ok := svc.members[o.ChatID][s.AccountID]
-		if !ok {
-			m = Member{ID: s.AccountID, Name: s.Name, Username: s.Username}
-		}
-		if !slices.Contains(ids, s.AccountID) {
-			ids = append(ids, s.AccountID)
-		}
-		return svc.msg.MentionText(m)
-	}
-	text, listed := reminderText(o, svc.initiator(o), debtor, payLink)
+	text, listed := reminderText(o, svc.initiator(o), svc.shareMention(o, &ids), payLink)
 	id, err := svc.msg.SendMentions(ctx, o.ChatID, text, ids, false)
 	if err != nil {
 		svc.log.Error("send payment reminder failed", "chat", o.ChatID, "order", o.ref(), "impact", "no reminder for this order today", "err", err)

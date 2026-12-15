@@ -15,7 +15,8 @@ func (svc *Service) postSplit(ctx context.Context, o *Order) error {
 		return err
 	}
 	o.Shares = shares
-	id, err := svc.msg.SendText(ctx, o.ChatID, svc.splitText(o))
+	text, ids := svc.splitText(o)
+	id, err := svc.msg.SendMentions(ctx, o.ChatID, text, ids, false)
 	if err != nil {
 		svc.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
 		return fmt.Errorf("sending failed")
@@ -28,7 +29,8 @@ func (svc *Service) postSplit(ctx context.Context, o *Order) error {
 
 // showSplit updates o's split message; impact says what is wrong if it can't.
 func (svc *Service) showSplit(ctx context.Context, o *Order, impact string) {
-	if err := svc.msg.EditText(ctx, o.ChatID, o.SplitMsgID, svc.splitText(o)); err != nil {
+	text, ids := svc.splitText(o)
+	if err := svc.msg.EditMentions(ctx, o.ChatID, o.SplitMsgID, text, ids); err != nil {
 		svc.log.Error("edit split failed", "order", o.ref(), "impact", impact, "err", err)
 	}
 }

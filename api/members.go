@@ -16,6 +16,25 @@ func atName(m Member) string {
 	return m.Name
 }
 
+// shareMention returns how a message in o's chat names a share's person: a
+// mention when the share has an account (added to *ids once), else the name
+// as written.
+func (svc *Service) shareMention(o *Order, ids *[]string) func(*Share) string {
+	return func(s *Share) string {
+		if s.AccountID == "" || isDevAccount(s.AccountID) { // nobody to mention
+			return atName(Member{Name: s.Name, Username: s.Username})
+		}
+		m, ok := svc.members[o.ChatID][s.AccountID]
+		if !ok {
+			m = Member{ID: s.AccountID, Name: s.Name, Username: s.Username}
+		}
+		if !slices.Contains(*ids, s.AccountID) {
+			*ids = append(*ids, s.AccountID)
+		}
+		return svc.msg.MentionText(m)
+	}
+}
+
 // member is account id as the bot knows them in a chat (only the id if it
 // doesn't).
 func (svc *Service) member(chatID, id string) Member {

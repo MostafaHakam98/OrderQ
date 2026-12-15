@@ -129,9 +129,11 @@ func (svc *Service) payLinks(chatID string) map[string]string {
 	return links
 }
 
-// splitText is the split message of o, with its initiator's payment link.
-func (svc *Service) splitText(o *Order) string {
-	return splitText(o, svc.payLinks(o.ChatID)[o.InitiatorID])
+// splitText is the split message of o, with its initiator's payment link,
+// and the accounts it mentions: everyone who still owes and has one.
+func (svc *Service) splitText(o *Order) (string, []string) {
+	var ids []string
+	return splitText(o, svc.payLinks(o.ChatID)[o.InitiatorID], svc.shareMention(o, &ids)), ids
 }
 
 // refreshSplits re-edits the split messages, still collecting payments, of

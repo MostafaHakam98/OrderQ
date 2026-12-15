@@ -176,6 +176,11 @@ func (c *Client) SendMentions(ctx context.Context, chatID, text string, _ []stri
 	return c.SendText(ctx, chatID, text)
 }
 
+// EditMentions edits text as it is, like SendMentions.
+func (c *Client) EditMentions(ctx context.Context, chatID, msgID, text string, _ []string) error {
+	return c.EditText(ctx, chatID, msgID, text)
+}
+
 func (c *Client) React(ctx context.Context, chatID, msgID, emoji string) error {
 	return c.call(ctx, "setMessageReaction", map[string]any{"chat_id": chatID, "message_id": msgID,
 		"reaction": []reactionType{{Type: "emoji", Emoji: emoji}}}, nil)

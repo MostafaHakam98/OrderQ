@@ -63,8 +63,9 @@ func summaryText(o *Order, resolve resolver) string {
 }
 
 // splitText is the split message; payLink is the initiator's payment link, if
-// they sent one.
-func splitText(o *Order, payLink string) string {
+// they sent one. debtor names whoever still owes (paid shares show the name
+// as written).
+func splitText(o *Order, payLink string, debtor func(*Share) string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s split: total %s EGP", o.Restaurant, egp(o.Total))
 	if o.Delivery > 0 {
@@ -75,11 +76,13 @@ func splitText(o *Order, payLink string) string {
 	}
 	sb.WriteString("\nReact 👍 on this message after you pay.\n\n")
 	for _, s := range o.Shares {
-		mark := "•"
+		mark, who := "•", s.Name
 		if s.Paid {
 			mark = "✓"
+		} else {
+			who = debtor(s)
 		}
-		fmt.Fprintf(&sb, "%s %s: %s", mark, s.Name, egp(s.Amount))
+		fmt.Fprintf(&sb, "%s %s: %s", mark, who, egp(s.Amount))
 		if s.Paid {
 			sb.WriteString(" (paid)")
 		}
