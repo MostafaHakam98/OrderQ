@@ -107,8 +107,8 @@ Newer OrderQ versions also notify an order's users themselves ("has been locked"
 top of the bot's messages in the chat.
 
 **Payments both ways.** A payment marked paid (or unpaid) in OrderQ is marked in the chat
-within about 20 seconds, as if that person had reacted 👍: the split message updates and
-reminders stop for them. In OrderQ's UI the "mark paid" button is there for the bot's account
+within about 20 seconds, as if that person had reacted 👍: reminders stop for them (the split
+message isn't edited after a payment). In OrderQ's UI the "mark paid" button is there for the bot's account
 (the collector of every mirrored order) and for the payer themselves. The initiator's share
 always stays paid, so unmarking it in OrderQ is undone.
 

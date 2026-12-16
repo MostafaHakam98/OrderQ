@@ -171,8 +171,10 @@ func TestTwoSharesOfOnePerson(t *testing.T) {
 		t.Fatalf("reminder:\n%s", rem.text)
 	}
 	h.react(sara, rem.id, ReactOK)
-	if split := h.msg.edits[o.SplitMsgID]; !strings.Contains(split, "✓ sara: 100.00 (paid)") || !strings.Contains(split, "✓ soso: 100.00 (paid)") {
-		t.Fatalf("split:\n%s", split)
+	for _, s := range o.Shares {
+		if !s.Paid {
+			t.Fatalf("%s not paid", s.Name)
+		}
 	}
 }
 

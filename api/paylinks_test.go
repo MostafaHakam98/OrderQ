@@ -169,10 +169,10 @@ func TestReceiptWithSomeoneElsesLink(t *testing.T) {
 	if !slices.Equal(h.msg.ids, []string{islam.ID}) { // who owes, not Ali, who paid
 		t.Fatalf("split mentions %v", h.msg.ids)
 	}
-	// Once Islam pays, the edit shows him paid and mentions nobody.
+	// Islam's payment doesn't edit the split.
 	h.b.HandleReaction(context.Background(), Reaction{ChatID: "g", MsgID: o.SplitMsgID, From: islam, Emoji: ReactOK, Added: true})
-	if edit := h.msg.edits[o.SplitMsgID]; !strings.Contains(edit, "✓ Islam Ahmed: 30.00 (paid)") || len(h.msg.ids) != 0 {
-		t.Fatalf("split edited to mention %v:\n%s", h.msg.ids, edit)
+	if edit, edited := h.msg.edits[o.SplitMsgID]; edited {
+		t.Fatalf("split edited:\n%s", edit)
 	}
 
 	// Kept across a restart.

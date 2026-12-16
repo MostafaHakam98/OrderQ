@@ -82,8 +82,10 @@ func TestIdentity(t *testing.T) {
 	h.say(islam, &Interpretation{Intent: IntentSetTotal, Confident: true, Prices: []Price{{1, 50}, {2, 50}}, Total: 100})
 	o := h.b.orders[0]
 	h.react(ali, o.SplitMsgID, ReactOK)
-	if !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ Abu Ali: 50.00 (paid)") {
-		t.Fatalf("Ali's 👍 didn't pay Abu Ali's share:\n%s", h.msg.edits[o.SplitMsgID])
+	for _, s := range o.Shares {
+		if s.Name == "Abu Ali" && !s.Paid {
+			t.Fatalf("Ali's 👍 didn't pay Abu Ali's share: %+v", s)
+		}
 	}
 }
 
@@ -109,7 +111,7 @@ func TestModelUnavailable(t *testing.T) {
 }
 
 // The initiator's 👍 on a share written under a name that fit two people
-// makes it theirs, and so paid: the split shows it and a restart keeps it.
+// makes it theirs, and so paid: a restart keeps it.
 func TestInitiatorClaimsShare(t *testing.T) {
 	h := newHarness(t)
 	aliH, aliS := Member{ID: "20", Name: "Ali Hassan"}, Member{ID: "21", Name: "Ali Said"}
@@ -123,9 +125,6 @@ func TestInitiatorClaimsShare(t *testing.T) {
 		t.Fatalf("split:\n%s", h.lastSent().text)
 	}
 	h.react(aliH, o.SplitMsgID, ReactOK)
-	if !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ ali: 50.00 (paid)") {
-		t.Fatalf("split not updated:\n%s", h.msg.edits[o.SplitMsgID])
-	}
 	h.restart()
 	if s := h.b.orders[0].Shares[0]; !s.Paid || s.AccountID != aliH.ID {
 		t.Fatalf("after restart: %+v", s)

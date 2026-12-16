@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"math/big"
-	"strings"
 	"testing"
 
 	"orderbot/store"
@@ -88,8 +87,8 @@ func TestSetPaidFromOutside(t *testing.T) {
 	if paid, err := h.b.SetPaid(ctx, o.ID, amged.Key, true, "OrderQ"); err != nil || !paid || !amged.Paid {
 		t.Fatalf("paid %v, err %v", paid, err)
 	}
-	if !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ amged") {
-		t.Fatalf("split not updated:\n%s", h.msg.edits[o.SplitMsgID])
+	if _, edited := h.msg.edits[o.SplitMsgID]; edited {
+		t.Fatalf("a payment edited the split:\n%s", h.msg.edits[o.SplitMsgID])
 	}
 	// The initiator's share stays paid.
 	if paid, err := h.b.SetPaid(ctx, o.ID, own.Key, false, "OrderQ"); err != nil || !paid || !own.Paid {

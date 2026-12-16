@@ -199,8 +199,8 @@ React 👍 here after you pay.`
 	if !paid(lamada, omar) || paid(costa, omar) || paid(lamada, marv) {
 		t.Fatal("omar's 👍 should pay exactly his Lamada share")
 	}
-	if !strings.Contains(h.msg.edits[lamada.SplitMsgID], "✓ Omar") {
-		t.Fatal("split message not updated")
+	if _, edited := h.msg.edits[lamada.SplitMsgID]; edited {
+		t.Fatal("a payment edited the split message")
 	}
 
 	// Removing it unmarks it.

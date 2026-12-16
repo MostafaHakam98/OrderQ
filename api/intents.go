@@ -374,9 +374,15 @@ func (svc *Service) showOrder(ctx context.Context, o *Order) {
 	svc.showSummary(ctx, o)
 }
 
-// listEditable is how long the running list is edited before a fresh one is
-// posted: WhatsApp only lets a message be edited for 15 minutes.
-const listEditable = 14 * time.Minute
+// editWindow is how long after posting the bot edits its own message:
+// WhatsApp only lets a message be edited for 15 minutes, and an edit sent
+// later doesn't change it.
+const editWindow = 14 * time.Minute
+
+// editable says whether a message posted at at can still be edited.
+func (svc *Service) editable(at time.Time) bool {
+	return svc.now().Sub(at) < editWindow
+}
 
 // showList updates o's running list, or posts it if there is none, it can't
 // be edited any more, or fresh is set.
@@ -385,7 +391,7 @@ func (svc *Service) showList(ctx context.Context, o *Order, fresh bool) {
 		return
 	}
 	text := listText(o, svc.loc)
-	if !fresh && o.ListMsgID != "" && svc.now().Sub(o.ListAt) < listEditable {
+	if !fresh && o.ListMsgID != "" && svc.editable(o.ListAt) {
 		err := svc.msg.EditText(ctx, o.ChatID, o.ListMsgID, text)
 		if err == nil {
 			return
@@ -403,13 +409,18 @@ func (svc *Service) showList(ctx context.Context, o *Order, fresh bool) {
 	o.ListMsgID, o.ListAt = id, svc.now()
 }
 
-// showSummary posts o's summary once it is closed, or updates the one posted.
+// showSummary posts o's summary once it is closed, or updates the one posted
+// while it can still be edited.
 func (svc *Service) showSummary(ctx context.Context, o *Order) {
 	if o.Status == StatusOpen {
 		return
 	}
 	text := summaryText(o, svc.resolver(o.ChatID))
 	if o.SummaryMsgID != "" {
+		if !svc.editable(o.SummaryAt) {
+			svc.log.Info("summary too old to edit", "order", o.ref())
+			return
+		}
 		if err := svc.msg.EditText(ctx, o.ChatID, o.SummaryMsgID, text); err != nil {
 			svc.log.Error("edit summary failed", "order", o.ref(), "impact", "summary shows old lines", "err", err)
 		}
@@ -419,7 +430,7 @@ func (svc *Service) showSummary(ctx context.Context, o *Order) {
 	if err != nil {
 		svc.log.Error("send summary failed", "order", o.ref(), "impact", "order closed but nobody was shown the summary", "err", err)
 	}
-	o.SummaryMsgID = id
+	o.SummaryMsgID, o.SummaryAt = id, svc.now()
 }
 
 func joinInts(ns []int) string {

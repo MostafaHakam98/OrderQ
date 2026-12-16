@@ -333,7 +333,7 @@ line is his link from step 16a.
 as menna: paid
 ```
 
-Expect: the split message updates with ✓ menna.
+Expect: the split message is not edited; menna is left out of the next reminder.
 
 **19. Islam closes Lamada.** Reply to step 5.
 
@@ -419,7 +419,7 @@ as amged: unpaid
 as islam: unpaid
 ```
 
-Expect: marven and islam ✓, amged not. Islam's `unpaid` changes nothing.
+Expect: marven and islam paid, amged not (the next reminder lists amged, not marven). Islam's `unpaid` changes nothing.
 
 **23. Hakam closes Baraka.** It's the only open order now.
 
@@ -471,7 +471,7 @@ React 👍 on this message after you pay.
 as yasser: paid
 ```
 
-Expect: ✓ Yasser. Aloush still owes.
+Expect: Yasser paid (left out of the next reminder). Aloush still owes.
 
 ## Act 3: evening, the bot knows the menus
 
@@ -665,8 +665,8 @@ Instapay reminder. Expect: nothing changes (`remind` still shows it).
 **35. You pay your Costa share from the reminder.** 👍 the **payment reminder** of
 ouf's Costa order (the one transferring to ouf).
 
-Expect: the evening Costa split updates to `✓ <your name>: 19.21 (paid)`. Remove the 👍
-and it goes back to unpaid; add it again.
+Expect: your share is paid (the split message isn't edited; `remind` leaves you out). Remove
+the 👍 and it goes back to unpaid; add it again.
 
 **36. You close your Instapay request.** 👍 the **Instapay reminder** (or your step-8
 message).

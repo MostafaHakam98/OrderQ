@@ -65,9 +65,10 @@ func TestDevFlow(t *testing.T) {
 	as("as marven: paid", nil)
 	as("as amged: paid", nil)
 	as("as amged: unpaid", nil)
-	text := h.msg.edits[o.SplitMsgID]
-	if !strings.Contains(text, "✓ marven") || !strings.Contains(text, "✓ islam") || strings.Contains(text, "✓ amged") {
-		t.Fatalf("payments:\n%s", text)
+	for _, s := range o.Shares {
+		if want := s.Name == "marven" || s.Name == "islam"; s.Paid != want {
+			t.Fatalf("payments: %+v", s)
+		}
 	}
 
 	// "remind" sends this chat's reminder now: unpaid people with amounts, not
@@ -103,8 +104,10 @@ func TestDevFlow(t *testing.T) {
 	// Without dev mode, "as ..." is just text from the real sender.
 	h.b.dev = false
 	h.say(me, nil, func(m *Message) { m.Text = "as marven: unpaid" })
-	if !strings.Contains(h.msg.edits[o.SplitMsgID], "✓ marven") {
-		t.Fatal("impersonation worked with dev mode off")
+	for _, s := range o.Shares {
+		if s.Name == "marven" && !s.Paid {
+			t.Fatal("impersonation worked with dev mode off")
+		}
 	}
 	sent := len(h.msg.sent)
 	h.say(me, nil, func(m *Message) { m.Text = "remind" })

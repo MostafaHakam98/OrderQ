@@ -22,14 +22,19 @@ func (svc *Service) postSplit(ctx context.Context, o *Order) error {
 		svc.log.Error("send split failed", "order", o.ref(), "impact", "split not posted", "err", err)
 		return fmt.Errorf("sending failed")
 	}
-	o.Status, o.SplitMsgID, o.Receipt = StatusSplit, id, nil
+	o.Status, o.SplitMsgID, o.SplitAt, o.Receipt = StatusSplit, id, svc.now(), nil
 	svc.save(o)
 	svc.log.Info("split posted", "order", o.ref(), "shares", len(o.Shares), "unpaid", unpaid(o), "split_msg", o.SplitMsgID)
 	return nil
 }
 
-// showSplit updates o's split message; impact says what is wrong if it can't.
+// showSplit updates o's split message while it can still be edited; impact
+// says what is wrong if it can't.
 func (svc *Service) showSplit(ctx context.Context, o *Order, impact string) {
+	if !svc.editable(o.SplitAt) {
+		svc.log.Info("split too old to edit", "order", o.ref())
+		return
+	}
 	text, ids := svc.splitText(o)
 	if err := svc.msg.EditMentions(ctx, o.ChatID, o.SplitMsgID, text, ids); err != nil {
 		svc.log.Error("edit split failed", "order", o.ref(), "impact", impact, "err", err)
@@ -223,21 +228,16 @@ func (svc *Service) sharesOf(ctx context.Context, o *Order, m Member) []*Share {
 	return []*Share{match}
 }
 
-// claim gives share s of o to account m (see Order.claim) and saves that,
-// updating the split if it made the share paid.
+// claim gives share s of o to account m (see Order.claim) and saves that.
 func (svc *Service) claim(ctx context.Context, o *Order, s *Share, m Member) {
-	wasPaid := s.Paid
 	o.claim(s, m)
 	svc.save(o)
 	svc.log.Info("share linked to account", "order", o.ref(), "share", s.Key, "paid", s.Paid)
-	if s.Paid != wasPaid {
-		svc.showSplit(ctx, o, "split message shows old payments")
-	}
 }
 
 // SetPaid marks the share with key shareKey of order orderID paid or unpaid
-// from outside the chat (a manager in OrderQ), as a 👍 would: the split
-// message is updated and reminders follow. It returns whether the share is
+// from outside the chat (a manager in OrderQ), as a 👍 would: reminders
+// follow. It returns whether the share is
 // paid now, which differs from paid when the bot keeps it (the initiator's
 // share stays paid).
 func (svc *Service) SetPaid(ctx context.Context, orderID int64, shareKey string, paid bool, via string) (bool, error) {
@@ -262,7 +262,8 @@ func (svc *Service) SetPaid(ctx context.Context, orderID int64, shareKey string,
 	return false, fmt.Errorf("no order %d", orderID)
 }
 
-// setPaid marks shares of o paid or unpaid and updates the split message.
+// setPaid marks shares of o paid or unpaid. The split message isn't edited:
+// it keeps who owed at the split, and reminders list who still owes.
 // The initiator's shares stay paid: they paid the restaurant.
 // via says which message the 👍 was on, for the log.
 func (svc *Service) setPaid(ctx context.Context, o *Order, shares []*Share, paid bool, via string) {
@@ -282,7 +283,6 @@ func (svc *Service) setPaid(ctx context.Context, o *Order, shares []*Share, paid
 		event = "marked unpaid"
 	}
 	svc.log.Info(event, "order", o.ref(), "shares", strings.Join(changed, ","), "via", via, "unpaid", unpaid(o))
-	svc.showSplit(ctx, o, "split message shows old payments")
 }
 
 func unpaid(o *Order) int {

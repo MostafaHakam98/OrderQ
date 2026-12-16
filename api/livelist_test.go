@@ -31,11 +31,11 @@ func TestEachSendsTheirOwnItems(t *testing.T) {
 	}
 
 	// WhatsApp can't edit a message after 15 minutes: the next change posts a new list.
-	h.now = h.now.Add(listEditable)
+	h.now = h.now.Add(editWindow)
 	sent := len(h.msg.sent)
 	add("peter", "sweet chili sauce")
 	if o.ListMsgID == listID || len(h.msg.sent) != sent+1 {
-		t.Fatalf("no fresh list after %s", listEditable)
+		t.Fatalf("no fresh list after %s", editWindow)
 	}
 
 	// "list" shows it again.
@@ -78,7 +78,7 @@ func TestReplyToAnyMessageOfTheOrder(t *testing.T) {
 	add("hussein", "ranch sauce", replyTo(hakams)) // a reply to Hakam's items
 	add("amged", "zinger tortella", replyTo(lamada.StartMsgID))
 	firstList := baraka.ListMsgID
-	h.now = h.now.Add(listEditable)
+	h.now = h.now.Add(editWindow)
 	add("peter", "sweet chili", replyTo(firstList)) // posts a fresh list
 	add("omar", "3eish", replyTo(firstList))        // the older list still counts
 
