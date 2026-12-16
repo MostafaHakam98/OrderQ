@@ -23,6 +23,9 @@ const (
 var (
 	headerRe  = regexp.MustCompile(`(?i)^(.+?)\s+order\b(.*)$`)                         // "Costa Order Cuttoff 9:20:"
 	headerRe2 = regexp.MustCompile(`(?i)^order(?:ing)?\s+(?:(?:from|men|mn)\s+)?(.+)$`) // "Order Baraka:", "Ordering abo youness in 10 mins"
+	// mentionRe is a mention ("@Qcrumb", "@201001234567"), not the "@" in an
+	// address like name@instapay.
+	mentionRe = regexp.MustCompile(`(?:^|\s)@\S+`)
 	// timeStartRe finds where a time starts in a header, after the restaurant.
 	timeStartRe = regexp.MustCompile(`(?i)\s*(?:\(|\b(?:` + cutoffWords + `|at|in\s+(?:\d+|an?|half|nos|one))\b|\b\d{1,2}(?:[:.]\d{2}|\s*[ap]\.?m\b)).*$`)
 	inMinRe     = regexp.MustCompile(`(?i)\bin\s+(\d{1,3})\s*(?:mins?|minutes?|m)\b`)
@@ -150,6 +153,15 @@ func parseList(text string) (rawList, bool) {
 	for _, l := range strings.Split(text, "\n") {
 		if l = clean(l); l != "" && l != listFooter {
 			lines = append(lines, l)
+		}
+	}
+	// The bot is often mentioned on a list's header ("@Qcrumb order Abo
+	// Younes 1:10"): mentions aren't the restaurant, and a line of only
+	// mentions isn't the header. A mention with one line ("@Qcrumb order
+	// from Lamada") is left to the model.
+	if len(lines) > 1 {
+		if lines[0] = clean(mentionRe.ReplaceAllString(lines[0], " ")); lines[0] == "" {
+			lines = lines[1:]
 		}
 	}
 	if len(lines) == 0 {

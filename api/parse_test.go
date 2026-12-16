@@ -26,6 +26,11 @@ func TestParseList(t *testing.T) {
 		{"Ordering abo youness in 10 mins (1 pm)\n2* 1/3 chicken breast (yasser,hussein)\n1* chicken shawrma sandwich large(vero)\n1x medium chicken shawerma sandwich", "abo youness", 3, at(13, 16)},
 		{"Gad\n2x foul ma5sos(aloush, yasser)\n1x gebna mashweya (aloush)\n1x Mix(yasser)", "Gad", 3, time.Time{}},
 		{"Order sultan ayoub cutoff 2:30", "sultan ayoub", 0, at(14, 30)},
+		// The bot mentioned on the header, or on a line of its own.
+		{"@Qcrumb order abo younes 1:10\n1x 1/3 grilled chicken breast (yasser)", "abo younes", 1, at(13, 10)},
+		{"@Qcrumb ordering abo younes at 1:10\n1x 1/3 grilled chicken breast (yasser)", "abo younes", 1, at(13, 10)},
+		{"@Qcrumb\nOrdering abo younes at 1:10\n1x 1/3 grilled chicken breast (yasser)", "abo younes", 1, at(13, 10)},
+		{"Abo Younes order @Qcrumb\n1x 1/3 grilled chicken breast (yasser)", "Abo Younes", 1, time.Time{}},
 		{"Order baraka:\n- 2x3 strips (hakam,david)\n- ⁠5 strips (hossam, hussein(spicy))\n- ⁠ranch sauce (hussein)", "baraka", 3, time.Time{}},
 	}
 	for _, c := range cases {
@@ -49,6 +54,7 @@ func TestParseList(t *testing.T) {
 		"Updated list\n2x foul (aloush)\n1x mix (yasser)",
 		"Gad\nthey have foul today\n2x foul (aloush)",
 		"Nabil: 249.48\nHussein: 249.48",
+		"@Qcrumb\n1x 1/3 grilled chicken breast (yasser)", // no restaurant: left to the model
 	} {
 		if rl, ok := parseList(s); ok {
 			t.Fatalf("not a list but parsed: %q -> %+v", s, rl)
