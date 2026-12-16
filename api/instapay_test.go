@@ -33,7 +33,8 @@ func (h *harness) tickUntil(t time.Time) {
 }
 
 func TestInstapayAmountClosedBySender(t *testing.T) {
-	h := newHarness(t) // 12:00 Cairo
+	h := newHarness(t)
+	h.now = h.now.Add(-5 * time.Hour) // 07:00 Cairo
 	id := h.say(islam, nil, text("Instapay 50 please 🍩"))
 	if h.msg.reactions[id] != ReactOK || len(h.llm.calls) != 0 {
 		t.Fatalf("not taken as a request: reaction %q, llm calls %d", h.msg.reactions[id], len(h.llm.calls))
@@ -43,9 +44,13 @@ func TestInstapayAmountClosedBySender(t *testing.T) {
 		t.Fatalf("request: %+v", r)
 	}
 
-	// The first reminder goes out with the payment reminder, in the 15:00-18:00
-	// window (the request is over 2 hours old by then), and not before.
+	// Not reminded the day it was made; the first reminder goes out with the
+	// next day's payment reminder, and not before.
 	h.b.Tick(context.Background())
+	h.tickUntil(h.b.nextReminder.Add(5 * time.Minute))
+	if n := len(h.reminders()); n != 0 {
+		t.Fatalf("%d reminders the day the request was made", n)
+	}
 	next := h.b.nextReminder
 	h.tickUntil(next.Add(-5 * time.Minute))
 	if n := len(h.reminders()); n != 0 {
@@ -79,12 +84,13 @@ func TestInstapayAmountClosedBySender(t *testing.T) {
 func TestInstapayMentionClosedByPayee(t *testing.T) {
 	h := newHarness(t)
 	h.b.remember("g", Member{ID: "7", Name: "Youssef Ouf", Username: "youssef_ouf"})
+	h.now = h.now.Add(-5 * time.Hour) // 07:00 Cairo
 	id := h.say(ali, nil, text("Instapay @Youssef_Ouf ya shbab"))
 	r := h.b.requests[0]
 	if r.Amount != 0 || r.Payee.ID != "7" {
 		t.Fatalf("request: %+v", r)
 	}
-	h.tickUntil(h.now.Add(6 * time.Hour)) // 18:00: one payment reminder window
+	h.tickUntil(h.now.Add(39 * time.Hour)) // 22:00 the next day: its first reminder
 	if rems := h.reminders(); len(rems) != 1 || !strings.HasPrefix(rems[0].text, "@all Instapay reminder: to @youssef_ouf") {
 		t.Fatalf("reminders: %+v", rems)
 	}
@@ -126,7 +132,7 @@ func TestInstapayMentionClosedByPayee(t *testing.T) {
 
 func TestInstapayWaitAndRestart(t *testing.T) {
 	h := newHarness(t)
-	h.now = h.now.Add(10*time.Hour + 30*time.Minute) // 22:30 Cairo, inside the 22:00-23:00 window
+	h.now = h.now.Add(9*time.Hour + 30*time.Minute) // 21:30 Cairo, inside the 10:00-22:00 window
 	h.say(islam, nil, text("انستا باي ٧٥"))
 	r := h.b.requests[0]
 	if r.Amount != 7500 {
@@ -138,15 +144,15 @@ func TestInstapayWaitAndRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v", h.b.requests)
 	}
 
-	// Too new for tonight's window; then twice a day with the payment
-	// reminders: 4 and 5 Dec, 15:00-18:00 and 22:00-23:00.
+	// Not on the day it was made; then once a day with the payment
+	// reminders: 4 and 5 Dec, 10:00-22:00.
 	h.tickUntil(time.Date(2026, 12, 4, 0, 0, 0, 0, h.b.loc))
 	if n := len(h.reminders()); n != 0 {
 		t.Fatalf("%d reminders within 2 hours", n)
 	}
 	h.tickUntil(time.Date(2026, 12, 5, 23, 30, 0, 0, h.b.loc))
-	if n := len(h.reminders()); n != 4 {
-		t.Fatalf("%d reminders, want 4", n)
+	if n := len(h.reminders()); n != 2 {
+		t.Fatalf("%d reminders, want 2", n)
 	}
 }
 

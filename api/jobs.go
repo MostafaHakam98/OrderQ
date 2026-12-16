@@ -37,11 +37,20 @@ func (svc *Service) Tick(ctx context.Context) {
 	}
 
 	if svc.nextReminder.IsZero() {
-		svc.nextReminder = svc.pickReminder(now)
+		// After a restart, not again in the window already reminded in.
+		after := now
+		if end := svc.reminderWindowEnd(svc.lastReminder); end.After(after) {
+			after = end
+		}
+		svc.nextReminder = svc.pickReminder(after)
 		svc.log.Info("next payment reminder", "at", svc.nextReminder)
 	}
 	if !now.Before(svc.nextReminder) {
 		svc.remind(ctx)
+		svc.lastReminder = now
+		if err := svc.st.SetLastReminder(now); err != nil {
+			svc.log.Error("store: save last reminder failed", "impact", "a restart in this window may remind again", "err", err)
+		}
 		svc.nextReminder = svc.pickReminder(svc.reminderWindowEnd(now)) // once per window
 		svc.log.Info("next payment reminder", "at", svc.nextReminder)
 	}
@@ -100,9 +109,9 @@ func settled(o *Order) bool {
 // owes says whether someone still owes money on o.
 func owes(o *Order) bool { return isSplit(o) && unpaid(o) > 0 }
 
-// Payment reminders go out twice a day, at a random time in each of these
+// Payment reminders go out once a day, at a random time in each of these
 // windows: [start, end) hours, bot location.
-var reminderWindows = [][2]int{{15, 18}, {22, 23}}
+var reminderWindows = [][2]int{{10, 22}}
 
 // pickReminder picks a random time after after in the first reminder window
 // (bot location) not over yet: in what is left of it when after is inside.
@@ -142,9 +151,10 @@ func (svc *Service) reminderWindowEnd(t time.Time) time.Time {
 // without a receipt.
 func (svc *Service) remind(ctx context.Context) {
 	now := svc.now()
+	due := func(o *Order) bool { return owes(o) && svc.beforeToday(o.CreatedAt, now) }
 	var chats []string
 	for _, o := range svc.orders {
-		if owes(o) && !slices.Contains(chats, o.ChatID) {
+		if due(o) && !slices.Contains(chats, o.ChatID) {
 			chats = append(chats, o.ChatID)
 		}
 	}
@@ -154,7 +164,7 @@ func (svc *Service) remind(ctx context.Context) {
 		}
 	}
 	for _, chatID := range chats {
-		svc.remindChat(ctx, chatID)
+		svc.remindOrders(ctx, chatID, due)
 		svc.remindRequests(ctx, chatID, now)
 	}
 	for _, o := range svc.orders {
@@ -195,11 +205,24 @@ func (svc *Service) remindReceipt(ctx context.Context, o *Order) {
 	svc.log.Info("receipt reminder sent privately", "order", o.ref(), "account", o.InitiatorID)
 }
 
+// beforeToday says whether t is on an earlier day than now (bot location):
+// scheduled reminders start the day after an order or request is made.
+func (svc *Service) beforeToday(t, now time.Time) bool {
+	y, m, d := now.In(svc.loc).Date()
+	return t.Before(time.Date(y, m, d, 0, 0, 0, 0, svc.loc))
+}
+
 // remindChat sends one chat its payment reminders: one message per order
 // there that someone still owes on, so a 👍 on it pays the reactor's shares
 // of that order. It reports whether there was anything to send.
 func (svc *Service) remindChat(ctx context.Context, chatID string) bool {
-	owing := svc.ordersIn(chatID, owes)
+	return svc.remindOrders(ctx, chatID, owes)
+}
+
+// remindOrders sends the payment reminders of the orders in a chat that
+// which picks, which must only pick orders someone still owes on.
+func (svc *Service) remindOrders(ctx context.Context, chatID string, which func(*Order) bool) bool {
+	owing := svc.ordersIn(chatID, which)
 	if len(owing) == 0 {
 		return false
 	}

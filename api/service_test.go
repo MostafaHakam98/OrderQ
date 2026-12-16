@@ -474,12 +474,20 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 		t.Fatal("not split")
 	}
 
-	// Reminders: twice a day, once between 15:00 and 18:00 and once between
-	// 22:00 and 23:00 Cairo time, each followed right away by the chat's
-	// Instapay reminders.
+	// Reminders: none the day the order (and request) are made, then once a
+	// day, between 10:00 and 22:00 Cairo time, each followed right away by
+	// the chat's Instapay reminders.
 	h.say(ali, nil, func(m *Message) { m.Text = "Instapay 20 please" })
+	l := h.now.In(h.b.loc)
+	start := time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, h.b.loc)
+	splitAt := len(h.msg.sent)
+	h.tickUntil(start)
+	for _, s := range h.msg.sent[splitAt:] {
+		if strings.HasPrefix(s.text, "Payment reminder") || strings.Contains(s.text, "Instapay reminder") {
+			t.Fatalf("reminded the day the order was made: %q", s.text)
+		}
+	}
 	sentBefore := len(h.msg.sent)
-	start := h.now
 	h.tickUntil(start.Add(72 * time.Hour))
 	var at []time.Time
 	sent := h.msg.sent[sentBefore:]
@@ -495,15 +503,15 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 			t.Fatalf("reminder doesn't say who to pay:\n%s", s.text)
 		}
 	}
-	if len(at) != 6 {
-		t.Fatalf("%d reminders in 3 days, want 6: %v", len(at), at)
+	if len(at) != 3 {
+		t.Fatalf("%d reminders in 3 days, want 3: %v", len(at), at)
 	}
 	for i, r := range at {
-		w := reminderWindows[i%2]
+		w := reminderWindows[0]
 		from := time.Date(r.Year(), r.Month(), r.Day(), w[0], 0, 0, 0, h.b.loc)
 		to := from.Add(time.Duration(w[1]-w[0])*time.Hour + 5*time.Minute) // sent at the next 5-minute tick
-		if r.Before(from) || r.After(to) || r.YearDay() != start.YearDay()+i/2 {
-			t.Errorf("reminder %d at %v, want day %d in %d:00-%d:00", i, r, i/2+1, w[0], w[1])
+		if r.Before(from) || r.After(to) || r.YearDay() != start.YearDay()+i {
+			t.Errorf("reminder %d at %v, want day %d in %d:00-%d:00", i, r, i+1, w[0], w[1])
 		}
 	}
 
@@ -516,7 +524,7 @@ func TestTickAutoCloseReminderRetention(t *testing.T) {
 }
 
 // A reminder is picked in what is left of the window the bot is in (it may
-// have restarted there), else in the next window, never twice in one window.
+// have restarted there), else in the next day's, never twice in one window.
 func TestPickReminder(t *testing.T) {
 	h := newHarness(t)
 	at := func(day, hour, min int) time.Time { return time.Date(2026, 12, day, hour, min, 0, 0, h.b.loc) }
@@ -524,17 +532,30 @@ func TestPickReminder(t *testing.T) {
 		after    time.Time
 		from, to time.Time
 	}{
-		{at(3, 12, 0), at(3, 15, 0), at(3, 18, 0)},
-		{at(3, 16, 21), at(3, 16, 21), at(3, 18, 0)},
-		{h.b.reminderWindowEnd(at(3, 16, 30)), at(3, 22, 0), at(3, 23, 0)},
-		{at(3, 22, 30), at(3, 22, 30), at(3, 23, 0)},
-		{h.b.reminderWindowEnd(at(3, 22, 40)), at(4, 15, 0), at(4, 18, 0)},
+		{at(3, 8, 0), at(3, 10, 0), at(3, 22, 0)},
+		{at(3, 16, 21), at(3, 16, 21), at(3, 22, 0)},
+		{h.b.reminderWindowEnd(at(3, 16, 30)), at(4, 10, 0), at(4, 22, 0)},
+		{at(3, 22, 30), at(4, 10, 0), at(4, 22, 0)},
 	} {
 		for range 50 {
 			if got := h.b.pickReminder(c.after); !got.After(c.after) || got.Before(c.from) || !got.Before(c.to) {
 				t.Fatalf("after %v: %v, want in [%v, %v)", c.after, got, c.from, c.to)
 			}
 		}
+	}
+}
+
+// A restart after the day's reminder doesn't remind again that day.
+func TestReminderNotRepeatedAfterRestart(t *testing.T) {
+	h := newHarness(t) // 12:00 Cairo
+	h.b.Tick(context.Background())
+	sent := h.b.nextReminder
+	h.tickUntil(sent.Add(5 * time.Minute))
+	h.restart()
+	h.b.Tick(context.Background())
+	day := func(t time.Time) int { return t.In(h.b.loc).YearDay() }
+	if day(h.b.nextReminder) != day(sent)+1 {
+		t.Fatalf("reminded at %v, next after restart %v, want the next day", sent, h.b.nextReminder)
 	}
 }
 

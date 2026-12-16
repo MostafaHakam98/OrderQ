@@ -14,12 +14,10 @@ import (
 // An Instapay request is a message like "Instapay 50 please 🍩" or
 // "Instapay @youssef_ouf ya shbab": someone asking the group to pay them (or
 // the person mentioned). The bot reminds the group with the payment reminders
-// (see reminderWindows), once the request is requestWait old, until the payee
+// (see reminderWindows), from the day after the request, until the payee
 // reacts 👍 to the request or to one of the reminders. The person who sent it
 // can close it the same way. Once the bot is in a group, it is the one
 // reminding: nobody else needs to.
-const requestWait = 2 * time.Hour
-
 var (
 	instapayRe = regexp.MustCompile(`(?i)^\s*(?:insta\s*pay|انستا\s*باي)(?:$|[^\p{L}\p{N}])`)
 	addressRe  = regexp.MustCompile(`\S+@\S+`) // name@instapay, emails
@@ -69,18 +67,18 @@ func (svc *Service) handleInstapay(ctx context.Context, m Message) bool {
 	return true
 }
 
-// remindRequests posts the reminders of one chat's requests that are at
-// least requestWait old, with the scheduled payment reminders.
+// remindRequests posts the reminders of one chat's requests made before
+// today, with the scheduled payment reminders.
 func (svc *Service) remindRequests(ctx context.Context, chatID string, now time.Time) {
 	for _, r := range svc.requests {
-		if r.ChatID == chatID && !now.Before(r.CreatedAt.Add(requestWait)) {
+		if r.ChatID == chatID && svc.beforeToday(r.CreatedAt, now) {
 			svc.sendRequestReminder(ctx, r)
 		}
 	}
 }
 
 // remindRequestsNow posts every request reminder for one chat now, without
-// waiting for requestWait (the dev "remind" command). It reports whether it sent any.
+// waiting for the next day (the dev "remind" command). It reports whether it sent any.
 func (svc *Service) remindRequestsNow(ctx context.Context, chatID string) bool {
 	sent := false
 	for _, r := range svc.requests {

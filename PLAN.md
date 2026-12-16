@@ -33,7 +33,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Fees | Service fee, tax and discounts proportional to what each person ordered; delivery and rider tip split equally |
 | Currency | EGP, no rounding (see P6) |
 | Payments | A person marks themselves paid by reacting with **👍** on the split message; removing that reaction marks them unpaid again. Other reactions are ignored. Paying for someone else is not supported in v1. No LLM involved |
-| Reminders | Twice a day, at a **random time between 15:00 and 18:00 and another between 22:00 and 23:00 Cairo time** (new random times each day): one group message per order with unpaid shares, mentioning who still owes on it and naming who to transfer to (with their payment link) |
+| Reminders | Once a day, at a **random time between 10:00 and 22:00 Cairo time** (a new random time each day), starting the day after the order: one group message per order with unpaid shares, mentioning who still owes on it and naming who to transfer to (with their payment link) |
 | Receipt reminder | A closed order with no receipt or prices **2 hours after closing**: a private message to its initiator, repeated with the payment reminder (at most every 12 h) until it's priced |
 | Close summary | Posted **in the group** (no DM for now) |
 | Bot language | English (understands Arabic / Franco-Arabic input) |
@@ -64,8 +64,8 @@ can read messages while an order is open.
 1. At close: the combined, numbered list, in the group.
 2. After the total is given: the split, in the group. People react on it to mark
    themselves paid, and it is **edited in place** (no notification) to show who has paid.
-3. Twice a day, at a random time between 15:00 and 18:00 and another between 22:00 and 23:00: one reminder for each group with
-   unpaid shares (one message per order: its debtors, then who to transfer to).
+3. Once a day, at a random time between 10:00 and 22:00, from the day after the order: one
+   reminder for each group with unpaid shares (one message per order: its debtors, then who to transfer to).
 
 ---
 

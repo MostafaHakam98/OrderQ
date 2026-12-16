@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS tips (
     PRIMARY KEY (account_id, tip)
 );
 
+-- One row: when the bot last sent the scheduled payment reminders, so a
+-- restart doesn't send them twice in one reminder window.
+CREATE TABLE IF NOT EXISTS last_reminder (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    at INTEGER NOT NULL
+);
+
 -- Temporary, with the order: which OrderQ order mirrors each bot order, and
 -- what was last sent to it (see package orderq). Deleted with the mirror.
 CREATE TABLE IF NOT EXISTS orderq_orders (

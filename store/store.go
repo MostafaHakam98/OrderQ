@@ -2,7 +2,7 @@
 //
 // Orders and Instapay requests are stored as JSON blobs and deleted by the
 // bot (see docs/data-retention.md). Restaurants, items, aliases, name links,
-// payment links, and the tips it sent are kept. What was mirrored to OrderQ
+// payment links, the tips it sent, and when it last reminded are kept. What was mirrored to OrderQ
 // goes with its order. Keys are made by the caller: the store keeps
 // and matches them as given.
 package store
@@ -154,6 +154,27 @@ func (s *Store) TipsSent(accountID string) ([]string, error) {
 func (s *Store) MarkTip(accountID, tip string) error {
 	_, err := s.db.Exec(`INSERT INTO tips(account_id, tip, at) VALUES(?, ?, ?) ON CONFLICT DO NOTHING`,
 		accountID, tip, time.Now().Unix())
+	return err
+}
+
+// LastReminder is when the scheduled payment reminders were last sent, or
+// the zero time if never.
+func (s *Store) LastReminder() (time.Time, error) {
+	var at int64
+	err := s.db.QueryRow(`SELECT at FROM last_reminder WHERE id = 1`).Scan(&at)
+	if err == sql.ErrNoRows {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(at, 0), nil
+}
+
+// SetLastReminder records when the scheduled payment reminders were sent.
+func (s *Store) SetLastReminder(t time.Time) error {
+	_, err := s.db.Exec(`INSERT INTO last_reminder(id, at) VALUES(1, ?)
+		ON CONFLICT(id) DO UPDATE SET at = excluded.at`, t.Unix())
 	return err
 }
 

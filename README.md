@@ -181,8 +181,8 @@ The bot learns: each receipt teaches the official item names and how your group 
 them ("cappuccino M" = Cappuccino, Medio, Full Cream Milk). Known lines are then read
 without Gemini, so it gets faster and uses fewer free-tier calls over time. Items the
 restaurant swapped (shown under "Not as ordered") are never learned. Plain chatter is
-never sent to Gemini. Unpaid shares get two reminders a day, at a random time between 15:00 and
-18:00 and another between 22:00 and 23:00 (Cairo). Each order gets its own reminder message: who still owes on it and how much, then who to
+never sent to Gemini. Unpaid shares get one reminder a day, at a random time between 10:00 and
+22:00 (Cairo), starting the day after the order. Each order gets its own reminder message: who still owes on it and how much, then who to
 transfer the money to and their payment link if saved; a 👍 on it marks the reactor's
 shares of that order paid. On WhatsApp the split and the reminder mention everyone who
 still owes and can be matched to an account (others are listed by the name written in the
@@ -208,7 +208,7 @@ else's, that person ordered: they become the order's initiator, and everyone pay
 **Instapay requests.** A message that starts with "Instapay" (or "انستا باي") asks the group to
 pay someone, without Gemini. "Instapay 50 please" means pay the sender 50 EGP. "Instapay
 @youssef_ouf" means pay the person mentioned. The bot reacts 👍, then posts a reminder with each
-payment reminder (twice a day) once the request is 2 hours old, until the person being paid
+payment reminder (once a day), starting the day after the request, until the person being paid
 reacts 👍 to the request or a reminder. The sender can close it the same way.
 
 ## Check the LLM

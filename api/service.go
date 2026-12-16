@@ -74,6 +74,7 @@ type Service struct {
 	readAll       bool
 	recent        map[string][]recentLine // chat -> latest messages, for ReadAll (memory only)
 	nextReminder  time.Time
+	lastReminder  time.Time // when the scheduled payment reminders were last sent (stored)
 }
 
 // New creates a bot and loads stored orders.
@@ -124,7 +125,10 @@ func New(c Config) (*Service, error) {
 		return nil, err
 	}
 	sort.Slice(svc.requests, func(i, j int) bool { return svc.requests[i].ID < svc.requests[j].ID })
-	svc.log.Info("state loaded", "orders", len(svc.orders), "requests", len(svc.requests))
+	if svc.lastReminder, err = svc.st.LastReminder(); err != nil {
+		return nil, err
+	}
+	svc.log.Info("state loaded", "orders", len(svc.orders), "requests", len(svc.requests), "last_reminder", svc.lastReminder)
 	return svc, nil
 }
 

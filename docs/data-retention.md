@@ -60,6 +60,7 @@ ordered what.
 | `aliases` | How the group writes an item ("cappuccino M") and the item it means |
 | `name_links` | Per chat: a name people write ("Marven") and the chat account it belongs to |
 | `tips` | Per account: which ordering tips the bot sent them privately, and when, so each is sent once |
+| `last_reminder` | One time: when the scheduled payment reminders were last sent, so a restart doesn't send them twice in a day |
 
 ## Never stored
 

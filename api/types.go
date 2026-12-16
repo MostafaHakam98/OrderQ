@@ -220,6 +220,9 @@ type Store interface {
 	// Ordering tips sent to a person privately (see tips.go).
 	TipsSent(accountID string) ([]string, error)
 	MarkTip(accountID, tip string) error
+	// When the scheduled payment reminders were last sent (zero if never).
+	LastReminder() (time.Time, error)
+	SetLastReminder(t time.Time) error
 }
 
 // PriceLearner is optional for a Store: it also keeps the unit prices (exact,
