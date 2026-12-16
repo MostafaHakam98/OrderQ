@@ -407,7 +407,7 @@ func (s *Store) syncOrder(ctx context.Context, id int64, data []byte) error {
 			return fmt.Errorf("unreadable order: %w", err)
 		}
 	}
-	if data == nil || o.Status == api.StatusCancelled {
+	if data == nil || o.Status == api.StatusCancelled || o.Status == api.StatusDone {
 		return s.drop(ctx, id)
 	}
 	split := ""

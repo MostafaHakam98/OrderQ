@@ -108,7 +108,7 @@ func TestListForStaleClosedOrderIgnored(t *testing.T) {
 	// Soon after closing, it is still said.
 	h = newHarness(t)
 	h.open(omar)
-	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "koshary"}}})
+	h.say(omar, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "koshary", Names: names("ali")}}})
 	h.say(omar, nil, text("🔒"))
 	h.now = h.now.Add(lateEdits + time.Minute)
 	id = h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: OpAdd, Item: "rice"}}}, text("add 1 rice"))

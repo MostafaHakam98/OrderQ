@@ -34,7 +34,8 @@ lines; if you change someone else's, the closing summary says so.
 - `cutoff 2:30` moves the time. The cutoff is soft: items after it still count. If you
   don't close the order, it closes by itself 30 minutes after the cutoff.
 - `🔒` (or `ordering now`, `ordered`) when you place the order. Qcrumb posts the numbered
-  list. You can still fix it after that, until the prices are in.
+  list. You can still fix it after that, until the prices are in. If only you ordered,
+  that's the end: Qcrumb sends you the list privately instead, with no receipt and no split.
 - Send the photo of the receipt. If you are in two orders, reply to the order's first
   message with it. Items on the receipt that nobody wrote in the chat are put on you, and
   the split says so.

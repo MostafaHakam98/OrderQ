@@ -100,10 +100,11 @@ func expired(o *Order, now time.Time) bool {
 	return false
 }
 
-// settled orders are done with: cancelled, or split and everyone has paid.
-// They are deleted settledFor after settling (see docs/data-retention.md).
+// settled orders are done with: cancelled, done (only the initiator was in
+// it), or split and everyone has paid. They are deleted settledFor after
+// settling (see docs/data-retention.md).
 func settled(o *Order) bool {
-	return o.Status == StatusCancelled || (isSplit(o) && unpaid(o) == 0)
+	return o.Status == StatusCancelled || o.Status == StatusDone || (isSplit(o) && unpaid(o) == 0)
 }
 
 // owes says whether someone still owes money on o.

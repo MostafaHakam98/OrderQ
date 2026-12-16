@@ -20,7 +20,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Commands | **None.** No prefix; the bot works out intent from plain language |
 | What reaches Gemini | Messages that mention or reply to the bot; unknown lines of a list; free text while an order is open or waiting for prices **only if it looks like an order** (a number, an order word like add/remove/zawed/shil, or a word from a known item); and one call per receipt photo. Plain chatter is never sent. Payment is a reaction (no LLM) |
 | Start of an order | A list with a header (`Costa Order Cuttoff 9:20:`), no mention needed, or a message mentioning the bot ("@Qcrumb order from Lamada, 30 min"). The sender is the initiator |
-| Auto-close | At the cutoff in the list header (or a time given when opening). Orders opened without a cutoff close after a **configured default** (`DEFAULT_CUTOFF_MINUTES`, default 30 min); nothing is learned. Empty orders are cancelled instead |
+| Auto-close | At the cutoff in the list header (or a time given when opening). Orders opened without a cutoff close after a **configured default** (`DEFAULT_CUTOFF_MINUTES`, default 30 min); nothing is learned. Empty orders are cancelled instead; orders with only the initiator's items are done at close: the list goes to the initiator privately, with no receipt and no split |
 | Close / cancel / prices / total | Initiator only. Done **only when the LLM is confident and the sender is the initiator**; otherwise 🤔 and nothing happens |
 | Several open orders per group | Allowed. A reply to the order's opening message routes to it; a restaurant header in a list (`Lamada order:`) routes too; otherwise the bot asks which order (see P1) |
 | Order input | Both reposted full lists and free-text orders from each person |
@@ -39,7 +39,7 @@ Status legend: **Decided** = agreed with you · **Proposed** = needs your OK · 
 | Bot language | English (understands Arabic / Franco-Arabic input) |
 | Bot noise | React instead of sending messages wherever possible |
 | LLM error / quota exhausted | Retry up to `MODEL_RETRIES` times (default 3, i.e. 4 attempts, after ~2 s, ~5 s, then ~10 s) when Gemini is busy/unavailable (503, 429, 5xx, dropped connection); "typing…" stays on meanwhile. If it still fails: react 🤔 and the sender resends later. Nothing is queued |
-| Retention | Order data deleted 2 days after the order is settled (everyone paid, or cancelled). Orders never split are deleted 1 week after opening. Orders where someone still owes stay (and get reminders) until everyone has paid. See [docs/data-retention.md](docs/data-retention.md) |
+| Retention | Order data deleted 2 days after the order is settled (everyone paid, cancelled, or done with only the initiator in it). Orders never split are deleted 1 week after opening. Orders where someone still owes stay (and get reminders) until everyone has paid. See [docs/data-retention.md](docs/data-retention.md) |
 | Stored permanently | Restaurant names, official item names and aliases (learned only from receipt lines matched as the same item, never from substitutions), name↔account links |
 | Substitutions | When the receipt has a different item than ordered (flat white → cappuccino), it is matched by elimination for pricing, shown under "Not as ordered" on the split, and never learned |
 
@@ -208,7 +208,7 @@ SQLite, single file, pure-Go driver (`modernc.org/sqlite`, no cgo).
 - `orders(id, chat_id, created_at, data)`: the whole order (lines, prices, shares,
   payments) as one JSON value. Simpler than separate tables, and deleted as one row.
 
-A job (every 15 s, in memory) deletes orders settled (all paid, or cancelled) for 2 days, and orders never split 7 days after opening. Orders someone still owes on are kept. Items and aliases are learned only when a total is
+A job (every 15 s, in memory) deletes orders settled (all paid, cancelled, or only the initiator in it) for 2 days, and orders never split 7 days after opening. Orders someone still owes on are kept. Items and aliases are learned only when a total is
 set, so only items from orders that actually happened are stored.
 
 ---

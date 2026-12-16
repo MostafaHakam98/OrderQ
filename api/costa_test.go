@@ -246,7 +246,7 @@ func TestDefaultCutoff(t *testing.T) {
 	h.say(ali, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
 	// A header without a cutoff, for another restaurant, 10 minutes later.
 	h.now = h.now.Add(10 * time.Minute)
-	h.say(omar, nil, func(m *Message) { m.Text = "Koshary order:\n- 1x koshary kebir (omar)" })
+	h.say(omar, nil, func(m *Message) { m.Text = "Koshary order:\n- 1x koshary kebir (omar)\n- 1x rice (ali)" })
 	lamada, koshary := h.b.orders[0], h.b.orders[1]
 
 	h.now = h.now.Add(19*time.Minute + 59*time.Second + closeGrace)

@@ -70,6 +70,8 @@ func orderState(o *Order, loc *time.Location) string {
 		return "closed, waiting for prices"
 	case StatusSplit:
 		return "split posted, waiting for payments"
+	case StatusDone:
+		return "done, only its starter ordered"
 	}
 	return o.Status
 }

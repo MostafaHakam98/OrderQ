@@ -356,12 +356,47 @@ func (svc *Service) newOrder(m Message, restaurant string) *Order {
 }
 
 // close closes o and posts its summary. by is who closed it, for the log.
+// An order only its initiator is in is done: nobody owes them, so there is
+// no receipt to wait for and no split, and its list goes to them privately.
 func (svc *Service) close(ctx context.Context, o *Order, by string) {
 	o.Status = StatusClosed
+	if onlyInitiator(o, svc.resolver(o.ChatID)) {
+		o.Status = StatusDone
+	}
 	o.ClosedAt = svc.now()
-	svc.showSummary(ctx, o)
+	if o.Status == StatusDone {
+		svc.sendDone(ctx, o)
+	} else {
+		svc.showSummary(ctx, o)
+	}
 	svc.save(o)
-	svc.log.Info("order closed", "order", o.ref(), "by", by, "lines", len(o.Lines), "summary_msg", o.SummaryMsgID)
+	svc.log.Info("order closed", "order", o.ref(), "by", by, "status", o.Status, "lines", len(o.Lines), "summary_msg", o.SummaryMsgID)
+}
+
+// sendDone sends the initiator of a done order its list privately.
+func (svc *Service) sendDone(ctx context.Context, o *Order) {
+	if o.InitiatorID == "" || isDevAccount(o.InitiatorID) {
+		return
+	}
+	if _, err := svc.msg.SendText(ctx, o.InitiatorID, doneText(o)); err != nil {
+		// Telegram bots can only write to people who started them.
+		svc.log.Warn("done order list not delivered", "order", o.ref(), "impact", "initiator not sent their list", "err", err)
+	}
+}
+
+// onlyInitiator says whether every line of o is its initiator's.
+func onlyInitiator(o *Order, resolve resolver) bool {
+	for _, l := range o.Lines {
+		if len(l.Names) == 0 && l.OwnerID != o.InitiatorID {
+			return false
+		}
+		for _, n := range l.Names {
+			if resolve(n.Name) != o.InitiatorID {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // showOrder shows o's lines after a change: the running list while it is
@@ -412,7 +447,7 @@ func (svc *Service) showList(ctx context.Context, o *Order, fresh bool) {
 // showSummary posts o's summary once it is closed, or updates the one posted
 // while it can still be edited.
 func (svc *Service) showSummary(ctx context.Context, o *Order) {
-	if o.Status == StatusOpen {
+	if o.Status == StatusOpen || o.Status == StatusDone {
 		return
 	}
 	text := summaryText(o, svc.resolver(o.ChatID))

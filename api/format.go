@@ -47,6 +47,15 @@ func listText(o *Order, loc *time.Location) string {
 	return sb.String()
 }
 
+// doneText is sent privately to the initiator of an order only they ordered
+// in, instead of the summary: there is nothing to split.
+func doneText(o *Order) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Your %s order closed with only your items, so there's nothing to split:\n", o.Restaurant)
+	writeLines(&sb, o)
+	return strings.TrimRight(sb.String(), "\n")
+}
+
 func summaryText(o *Order, resolve resolver) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s order closed (%d people)\n", o.Restaurant, people(o, resolve))

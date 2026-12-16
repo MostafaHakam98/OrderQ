@@ -12,6 +12,7 @@ const (
 	StatusClosed    = "closed"    // waiting for prices and total
 	StatusSplit     = "split"     // split posted, collecting payments
 	StatusCancelled = "cancelled" // by the initiator, or empty at the cutoff
+	StatusDone      = "done"      // closed with only its initiator in it: nothing to split
 )
 
 // NameQty is a name written in an order line, optionally with its own quantity

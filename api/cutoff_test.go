@@ -50,7 +50,7 @@ func TestCutoffMessageAndHeaderAlone(t *testing.T) {
 	h.llm.fn = fakeListReader
 	loc := h.b.loc
 	h.now = time.Date(2026, 11, 17, 13, 48, 0, 0, loc)
-	h.sayAs("as amged: Order lamada:\n- 2x crispy zinger tortella (amged)", nil)
+	h.sayAs("as amged: Order lamada:\n- 2x crispy zinger tortella (amged)\n- 1x twister (hossam)", nil)
 	lamada := h.b.orders[0]
 
 	h.now = time.Date(2026, 11, 17, 13, 57, 0, 0, loc)
@@ -142,7 +142,7 @@ func TestFinalListAfterClosing(t *testing.T) {
 func TestReceiptFromAnotherRestaurant(t *testing.T) {
 	h := newHarness(t)
 	h.llm.fn = fakeListReader
-	h.sayAs("as yasser: Ordering abo youness in 10 mins (1 pm)\n1x 1/3 chicken breast (yasser)", nil)
+	h.sayAs("as yasser: Ordering abo youness in 10 mins (1 pm)\n1x 1/3 chicken breast (yasser)\n1x rice (omar)", nil)
 	h.sayAs("as yasser: 🔒🔒", nil)
 	sent := len(h.msg.sent)
 	h.llm.receipt = Receipt{IsReceipt: true, OtherRestaurant: true}

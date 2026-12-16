@@ -351,16 +351,19 @@ func TestMirror(t *testing.T) {
 		t.Fatal("restart made a new OrderQ order")
 	}
 
-	// Cancelled and deleted orders are deleted from OrderQ.
-	c := &api.Order{ChatID: "g", Restaurant: restaurant, Status: api.StatusOpen, CreatedAt: time.Now()}
-	cid := save(0, c)
-	pass()
-	cancelled := s.sent[cid].Remote
-	c.Status = api.StatusCancelled
-	save(cid, c)
-	pass()
-	if _, err := get(cancelled); !isStatus(err, http.StatusNotFound) || s.sent[cid] != nil {
-		t.Fatalf("cancelled order still mirrored: %v", err)
+	// Cancelled, done (only the initiator in it) and deleted orders are
+	// deleted from OrderQ.
+	for _, status := range []string{api.StatusCancelled, api.StatusDone} {
+		c := &api.Order{ChatID: "g", Restaurant: restaurant, Status: api.StatusOpen, CreatedAt: time.Now()}
+		cid := save(0, c)
+		pass()
+		remote := s.sent[cid].Remote
+		c.Status = status
+		save(cid, c)
+		pass()
+		if _, err := get(remote); !isStatus(err, http.StatusNotFound) || s.sent[cid] != nil {
+			t.Fatalf("%s order still mirrored: %v", status, err)
+		}
 	}
 	if err := s.DeleteOrder(id); err != nil {
 		t.Fatal(err)

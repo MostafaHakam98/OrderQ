@@ -428,7 +428,7 @@ func TestRoutingWithTwoOrders(t *testing.T) {
 func TestRoutingByStatus(t *testing.T) {
 	h := newHarness(t)
 	h.open(islam)
-	h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi"}}})
+	h.say(islam, &Interpretation{Intent: IntentOrderChanges, Confident: true, Ops: []Op{{Op: "add", Item: "pepsi", Names: names("omar")}}})
 	h.say(islam, &Interpretation{Intent: IntentClose, Confident: true})
 	h.open(ali) // a second order, still open
 
