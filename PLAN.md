@@ -63,7 +63,7 @@ can read messages while an order is open.
 **Messages the bot sends:**
 1. At close: the combined, numbered list, in the group.
 2. After the total is given: the split, in the group. People react on it to mark
-   themselves paid, and it is **edited in place** (no notification) to show who has paid.
+   themselves paid. It isn't edited after a payment: the reminders list who still owes.
 3. Once a day, at a random time between 10:00 and 22:00, from the day after the order: one
    reminder for each group with unpaid shares (one message per order: its debtors, then who to transfer to).
 
@@ -138,8 +138,8 @@ in code without the LLM.
 initiator orders from the restaurant, then in the group:
   "1 is 85, 2 is 15 …"                 ─▶ 👍
   "total 612 delivery 25"              ─▶ split message
-paid-emoji reaction on the split       ─▶ split message edited (removing it undoes)
-daily, random 10:00–19:00              ─▶ reminder while anyone owes
+paid-emoji reaction on the split       ─▶ marked paid (removing it undoes)
+daily, random 10:00–22:00              ─▶ reminder while anyone owes
 2 days after everyone paid             ─▶ order data deleted
 ```
 
@@ -259,7 +259,7 @@ would go if the bot ever moved to its own service.
 3. **Store**: SQLite schema, retention job.
 4. **LLM**: Gemini client, prompt, JSON schema, and the eval on the Lamada samples.
 5. **Telegram adapter**: long polling, sending/receiving reactions, edit, mentions. Bot is group admin, privacy mode off.
-6. **Payments**: paid-emoji reactions, split edits, daily random-time reminder.
+6. **Payments**: paid-emoji reactions, daily random-time reminder.
 7. **Learning**: items, aliases, name links.
 8. **WhatsApp adapter** (whatsmeow). Done; select with `PLATFORM=whatsapp`.
 
